@@ -1,39 +1,39 @@
 # Phoenix Relay
 
-Proxy cifrado TCP y UDP para el tráfico de un cliente de escritorio. Usa el mismo relay para chat, llamadas, cámara y streaming. Discord puede asignar destinos diferentes a cada sesión. El proyecto configura el transporte y comprueba la salida por la VPS. La disponibilidad de video depende también de Discord, la cuenta y el cliente.
+Phoenix Relay is an encrypted TCP and UDP proxy for a desktop client. It uses the same relay for chat, calls, camera, and streaming. Discord can assign different destinations to each session. These tools configure the transport and verify that traffic exits through the VPS. Video availability also depends on Discord, your account, and your client.
 
-## Compatibilidad
+## Compatibility
 
-| Sistema | Cómo se limita el tráfico | Estado |
+| Platform | How traffic is scoped | Status |
 |---|---|---|
-| Windows 11 x64 | Una ruta exacta de ejecutable en ProxiFyre. No crea una interfaz VPN ni activa el proxy del sistema. | Ruta usada en el PC original. `doctor` comprueba el relay y `Check` los listeners locales. |
-| Linux x64 o arm64 con Bash 5.1+ | Namespace, sing-box y firewall de salida aislados. La interfaz virtual existe exclusivamente dentro de esa sesión. | TCP y UDP validados con Debian 13 x64. La captura gráfica y arm64 requieren una prueba en su entorno. |
-| macOS Intel o Apple Silicon | Cliente y sesión aislada dentro de una VM Linux. | No cambia la red, el DNS ni las rutas de macOS. Solo pueden compartirse ventanas del invitado. No incluye una ruta nativa de macOS. |
-| Android, iOS y otros sistemas | El SOCKS5 sirve para aplicaciones que admiten TCP y UDP por SOCKS. Para captura transparente en móviles normalmente se necesita la API VPN del sistema o administración del dispositivo. | Sin instalador nativo ni promesa de compatibilidad. |
+| Windows 11 x64 | ProxiFyre targets one executable by its full path. System proxy settings and VPN interfaces are outside this setup. | Tested on Windows 11 x64. `doctor` checks the relay and `Check` verifies the local listeners. |
+| Linux x64 or ARM64 with Bash 5.1+ | A dedicated network namespace contains sing-box, the outbound firewall, and the virtual interface. | TCP and UDP were verified on Debian 13 x64. Screen capture and ARM64 still need testing in your environment. |
+| Intel or Apple Silicon Mac | The client and isolated session run inside a Linux VM. | The VM keeps its network configuration separate from macOS. You can share windows from the guest. |
+| Android, iOS, and other platforms | SOCKS5 can serve apps that support both TCP and UDP over SOCKS. Transparent routing on mobile devices typically requires the system VPN API or device management. | Unsupported by the desktop installer. |
 
-La descarga y disponibilidad de Phoenix dependen de la plataforma. Si ya tienes Phoenix o Discord instalado, utiliza su ejecutable real. [Matriz de Sunbird](https://sunbird.tools/)
+Phoenix downloads and availability vary by platform. If you already have Phoenix or Discord installed, use its actual executable. [Sunbird platform support](https://sunbird.tools/)
 
-## 1. Crea las configuraciones
+## 1. Generate the configuration files
 
-Instala Node.js 20 o posterior y asegúrate de tener `tar` y OpenSSH. Ejecuta los comandos desde esta carpeta. Sustituye en todos los ejemplos `IP_VPS` por la IPv4 pública de la VPS, `IP_CLIENTE` por la IPv4 pública desde la que conectarás y `usuario` por tu usuario SSH. La IP que el servidor ve al iniciar sesión por SSH puede consultarse con `echo "$SSH_CONNECTION"` en la VPS. El primer valor suele ser `IP_CLIENTE` si SSH salió por la misma conexión.
-
-```sh
-node relay.mjs init --server IP_VPS --client-ip IP_CLIENTE
-```
-
-El comando crea `private/` con una clave aleatoria de 32 bytes. `client.json` y `server.json` contienen la misma clave y deben tratarse como secretos. `clients.acl` limita el relay a la IPv4 pública del cliente y bloquea destinos privados y de metadatos. Si cambia esa IP, ajusta la línea bajo `[white_list]` y vuelve a ejecutar el instalador del servidor con los mismos archivos. Puedes pasar `--server-port 18488` al crear un perfil adicional si la VPS ya usa el puerto 18388.
-
-## 2. Instala el servidor
-
-Usa una VPS Linux con systemd, Node.js y un puerto disponible en **TCP y UDP**. Si hay un firewall del proveedor, permite el puerto elegido solo desde `IP_CLIENTE/32` para los dos protocolos. Mantén la regla SSH existente y verifica la huella SSH de la VPS con tu proveedor en la primera conexión.
+Install Node.js 20 or later, `tar`, and OpenSSH. Run the commands from this directory. In the examples, replace `VPS_IP` with the public IPv4 address of your VPS, `CLIENT_IP` with the public IPv4 address you will connect from, and `user` with your SSH username. Run `echo "$SSH_CONNECTION"` on the VPS to see the IP address of your SSH connection. The first value is usually `CLIENT_IP` if SSH used the same connection.
 
 ```sh
-ssh usuario@IP_VPS 'umask 077; mkdir -p relay-setup'
-scp -r relay.mjs releases.json server private/server.json private/clients.acl usuario@IP_VPS:relay-setup/
-ssh usuario@IP_VPS
+node relay.mjs init --server VPS_IP --client-ip CLIENT_IP
 ```
 
-Dentro de la VPS:
+The command creates `private/` and generates a random 32-byte key. Both `client.json` and `server.json` contain the same key. Keep both files private. `clients.acl` restricts the relay to the client's public IPv4 address and blocks private and metadata destinations. If the client's IP changes, update the entry under `[white_list]` and rerun the server installer with the same files. Use `--server-port 18488` when creating an additional profile if port 18388 is already in use on the VPS.
+
+## 2. Install the server
+
+Use a Linux VPS with systemd, Node.js, and a port available on both **TCP and UDP**. If your provider has a firewall, allow both protocols on that port only from `CLIENT_IP/32`. Keep your existing SSH rule and verify the VPS's SSH fingerprint with your provider before connecting for the first time.
+
+```sh
+ssh user@VPS_IP 'umask 077; mkdir -p relay-setup'
+scp -r relay.mjs releases.json server private/server.json private/clients.acl user@VPS_IP:relay-setup/
+ssh user@VPS_IP
+```
+
+On the VPS, run the following commands.
 
 ```sh
 cd ~/relay-setup
@@ -43,22 +43,22 @@ sudo bash server/install.sh bin/ssserver server.json clients.acl
 sudo systemctl status phoenix-media-relay.service --no-pager
 ```
 
-La instalación usa un usuario de servicio dinámico y credenciales protegidas por systemd. Si el instalador falla, restaura los archivos previos de ese servicio. Para detenerlo y desactivarlo, ejecuta `sudo systemctl disable --now phoenix-media-relay.service`. El instalador no cambia las reglas SSH ni el firewall de la nube. [Shadowsocks Rust y sus ACL](https://github.com/shadowsocks/shadowsocks-rust/tree/v1.25.0#acl)
+The installation uses a dynamic service account and credentials protected by systemd. If installation fails, the installer restores the previous service files. To stop and disable the service, run `sudo systemctl disable --now phoenix-media-relay.service`. SSH and cloud firewall rules are managed separately. [Shadowsocks Rust access control lists](https://github.com/shadowsocks/shadowsocks-rust/tree/v1.25.0#acl)
 
-## 3. Conecta el cliente
+## 3. Connect the client
 
-Para configurar el perfil desde la interfaz de escritorio, vuelve a la [guía de Relay Desk](../../README.md#configuración). Los pasos de esta sección permiten usar y diagnosticar el relay por terminal.
+This section covers operating and diagnosing the relay from a terminal. Follow the [Relay Desk setup guide](../../README.md#setup) to configure the profile from the desktop app.
 
 ### Windows
 
-Instala PowerShell 7 y ProxiFyre 2.7.0 x64 con su driver usando el instalador oficial. Cierra completamente Phoenix, incluida la bandeja. En una terminal normal:
+Install PowerShell 7 and use the official installer for ProxiFyre 2.7.0 x64 and its driver. Quit Phoenix completely, including from the system tray, then run the following commands in a regular terminal.
 
 ```powershell
 node .\relay.mjs fetch --tool sslocal
 node .\relay.mjs start
 ```
 
-Deja esa terminal abierta. En otra, verifica primero el proxy:
+Leave that terminal open and verify the proxy in a second terminal.
 
 ```powershell
 node .\relay.mjs doctor
@@ -66,22 +66,22 @@ node .\relay.mjs scope-check
 pwsh -File .\windows.ps1 -Action Preview
 ```
 
-Luego, en **PowerShell 7 como administrador**:
+Then run these commands in **PowerShell 7 as administrator**.
 
 ```powershell
 pwsh -File .\windows.ps1 -Action Apply
 pwsh -File .\windows.ps1 -Action Check
 ```
 
-Abre Phoenix como lo haces habitualmente. Para apuntar a otra instalación de Discord, usa `-Executable 'C:\ruta\a\Discord.exe'` en `Preview`, `Apply` y `Check`. En equipos con más de un adaptador también puedes indicar `-InterfaceAlias 'Ethernet'` y `-LocalAddress '192.168.1.50'`. Usa el adaptador de una red de confianza.
+Open Phoenix as usual. For a different Discord installation, pass `-Executable 'C:\path\to\Discord.exe'` to `Preview`, `Apply`, and `Check`. On computers with more than one adapter, you can also specify `-InterfaceAlias 'Ethernet'` and `-LocalAddress '192.168.1.50'`. Choose an adapter on a trusted network.
 
-La regla permite que cambie la IP remota, porque ProxiFyre conserva esa dirección en el paquete que redirige localmente. El permiso se limita al binario **ProxiFyre**, a los dos puertos de redirección activos y al adaptador y la IPv4 local seleccionados. Los puertos cambian si se reinicia ProxiFyre. Si cambia el adaptador, la IP local o el servicio, cierra Phoenix y vuelve a ejecutar **Apply**. El perfil usa IPv4 y el DNS normal de Windows. Para restaurar la configuración previa, ejecuta `pwsh -File .\windows.ps1 -Action Restore` como administrador y vuelve a abrir el cliente. [Instalador y listeners de ProxiFyre](https://github.com/wiresock/proxifyre/blob/v2.7.0/docs/installer.md)
+The firewall rule allows changing remote IP addresses because ProxiFyre preserves that address in locally redirected packets. It applies only to the **ProxiFyre** binary, the two active redirect ports, and the selected adapter and local IPv4 address. The ports change when ProxiFyre restarts. If the adapter, local IP address, or service changes, close Phoenix and run **Apply** again. The profile uses IPv4 and the usual Windows DNS settings. To restore the previous configuration, run `pwsh -File .\windows.ps1 -Action Restore` as administrator and reopen the client. [ProxiFyre installer and listeners](https://github.com/wiresock/proxifyre/blob/v2.7.0/docs/installer.md)
 
-Si ProxiFyre ya está funcionando con el ejecutable y el SOCKS TCP/UDP indicados, puedes aplicar solo las reglas de los puertos activos con `-Action Apply -KeepRunning`. Esto evita reiniciar la aplicación y el servicio durante una llamada.
+If ProxiFyre is already running with the selected executable and TCP and UDP SOCKS proxy, use `-Action Apply -KeepRunning` to update the firewall rules for the active ports. This keeps the application and service running during a call.
 
 ### Linux
 
-Se necesitan `iproute2`, `nftables`, `slirp4netns`, `runuser`, Node.js y `/dev/net/tun`. Por ejemplo, en Debian o Ubuntu los paquetes suelen ser `iproute2 nftables slirp4netns util-linux nodejs`. Comprueba que `node --version` indique 20 o superior. Cierra las instancias que ya estén abiertas.
+Install `iproute2`, `nftables`, `slirp4netns`, `runuser`, and Node.js, and ensure `/dev/net/tun` is available. On Debian or Ubuntu, the packages are typically `iproute2 nftables slirp4netns util-linux nodejs`. Check that `node --version` reports version 20 or later. Quit any running client instances.
 
 ```sh
 node relay.mjs fetch --tool sing-box
@@ -89,42 +89,42 @@ node relay.mjs linux-config --output private/linux.json
 sudo bash linux/run.sh bin/sing-box private/linux.json -- "$(command -v node)" "$PWD/relay.mjs" doctor --config "$PWD/private/client.json" --direct
 ```
 
-Después del diagnóstico, lanza el ejecutable o el launcher real del cliente dentro de la sesión:
+After running the diagnostics, start the client's actual executable or launcher inside the session.
 
 ```sh
 sudo --preserve-env=DISPLAY,WAYLAND_DISPLAY,XDG_RUNTIME_DIR,DBUS_SESSION_BUS_ADDRESS,XAUTHORITY \
-  bash linux/run.sh bin/sing-box private/linux.json -- /ruta/al/launcher
+  bash linux/run.sh bin/sing-box private/linux.json -- /path/to/launcher
 ```
 
-El script ejecuta el cliente como el usuario de escritorio. El DNS de la sesión sale a través del relay mediante HTTPS. La política de salida de esa sesión bloquea la salida directa si se cae sing-box. Mantén la terminal abierta mientras uses el cliente y ciérralo normalmente al terminar. Si ya había una instancia abierta, ciérrala antes de probar. [Namespaces con slirp4netns](https://github.com/rootless-containers/slirp4netns/blob/master/slirp4netns.1.md) · [Interfaz aislada de sing-box](https://sing-box.sagernet.org/configuration/inbound/tun/)
+The script runs the client as the desktop user. The session sends DNS over HTTPS through the relay. The session's outbound policy blocks direct traffic if sing-box stops. Keep the terminal open while using the client and quit the client normally when finished. [Network namespaces with slirp4netns](https://github.com/rootless-containers/slirp4netns/blob/master/slirp4netns.1.md) · [sing-box TUN interface](https://sing-box.sagernet.org/configuration/inbound/tun/)
 
 ### macOS
 
-Usa una VM Linux con red NAT en el hipervisor. Instala el cliente dentro de la VM y sigue los pasos de Linux en el invitado. Si usas un Mac Apple Silicon, elige primero un cliente Linux arm64 compatible con tu instalación. Prueba el micrófono y la aceleración gráfica del invitado, que dependen del hipervisor.
+Use a Linux VM with NAT networking. Install the client in the VM and follow the Linux steps from the guest. On Apple Silicon, pick a compatible Linux ARM64 client. Test the guest's microphone and graphics acceleration, which depend on the hypervisor.
 
-## 4. Prueba voz y video
+## 4. Test voice and video
 
-Haz una prueba con una segunda persona. Abre la llamada directa, la grupal y el canal de voz que te interesan y verifica que cada uno muestre **Voice Connected**. En cada uno, confirma voz en ambos sentidos, mira un directo y después comparte una ventana a 720p y 30 FPS. La confirmación del espectador es la que valida la transmisión. El indicador **LIVE** confirma que se anunció la sesión.
+Test with another person. Join the direct call, group call, and voice channel you want to use and verify that each shows **Voice Connected**. In each session, check audio in both directions, watch a stream, then share a window at 720p and 30 FPS. **LIVE** indicates that the session was announced. Ask the viewer to confirm they can see your stream.
 
-| Síntoma | Cómo aislarlo |
+| Symptom | What to check |
 |---|---|
-| `doctor` pasa TCP pero falla UDP | Revisa UDP en el firewall del proveedor, la ACL y que la IPv4 del cliente siga siendo la misma. Un reenvío OpenSSH `-D` no transporta UDP. |
-| `doctor` pasa ambos y Phoenix queda en **RTC Connecting** | Comprueba `windows.ps1 -Action Check` y que se abrió el ejecutable seleccionado. En Linux vuelve a lanzar el cliente dentro del namespace. |
-| Se ve un directo, pero el propio da **2007** | En el registro busca `no IP discovery answer` o `stream-reconnecting`. Si aparecen, diagnostica la ruta UDP antes de modificar resolución o codificador. Si hay cuadros codificados y enviados, contrasta con un espectador. |
-| Se ve **2012** al mirar o el aviso regional | El 2012 indica espera agotada al iniciar la recepción. Discord también informa de una restricción regional que incluye enviar y ver video. Un TCP/UDP correcto no verifica acceso al video. |
+| `doctor` passes TCP but fails UDP | Check the provider firewall's UDP rule and the ACL, and confirm the client's IPv4 address still matches. OpenSSH `-D` forwarding only carries TCP. |
+| `doctor` passes both checks and Phoenix stays at **RTC Connecting** | Run `windows.ps1 -Action Check` and confirm you opened the selected executable. On Linux, relaunch the client inside the namespace. |
+| You can watch a stream, but your own shows **2007** | Look for `no IP discovery answer` or `stream-reconnecting` in the log. If present, diagnose the UDP route before changing the resolution or encoder. If frames are encoded and sent, check with a viewer. |
+| You see **2012** while watching, or a regional notice | Error 2012 indicates a timeout while starting playback. Discord also documents a regional restriction on sending and watching video. Verify video in the client after the TCP and UDP checks pass. |
 
-[Códigos de Discord](https://support.discord.com/hc/en-us/articles/30952914470807) · [Disponibilidad de video en Brasil](https://support.discord.com/hc/en-us/articles/42704051358359)
+[Discord error codes](https://support.discord.com/hc/en-us/articles/30952914470807) · [Video availability in Brazil](https://support.discord.com/hc/en-us/articles/42704051358359)
 
-### Qué mide `doctor`
+### What `doctor` checks
 
-Comprueba que una petición HTTPS validada sale con la IPv4 de la VPS y que un mensaje UDP SOCKS5 recibe respuesta de un resolver público. Con `--direct` prueba la red donde se ejecuta, por ejemplo el namespace Linux. No comprueba funciones de la cuenta ni captura contenido. Si tu VPS tiene una IP de entrada y otra de salida diferentes, indica su IPv4 pública de salida con `--expect-ip`.
+`doctor` verifies that a validated HTTPS request exits through the VPS's IPv4 address and that a SOCKS5 UDP request receives a reply from a public resolver. Use `--direct` to check the current network environment, such as the Linux namespace. The checks cover network connectivity. If your VPS uses different inbound and outbound IP addresses, provide its public outbound IPv4 address with `--expect-ip`.
 
-Ejecuta `node relay.mjs scope-check` desde una terminal normal del host, fuera de la sesión aislada. Comprueba que ese proceso sigue usando un acceso HTTPS distinto al de la VPS. Para revisar Windows, combínalo con `windows.ps1 -Action Check`.
+Run `node relay.mjs scope-check` in a regular host terminal outside the isolated session. Confirm that this process uses an HTTPS route with an egress IP different from the VPS's. On Windows, also run `windows.ps1 -Action Check`.
 
-### Qué hay en el proyecto
+### Project files
 
-- `relay.mjs` genera perfiles y claves, verifica los binarios descargados y prueba TCP y UDP.
-- `windows.ps1` previsualiza, aplica, comprueba y restaura el perfil de Windows.
-- `linux/run.sh` crea y elimina la sesión aislada de red.
-- `server/` instala el relay Linux como servicio y conserva la configuración anterior si falla.
-- `releases.json` fija versiones y hashes de los binarios de terceros. Este paquete no incluye binarios, perfiles privados ni credenciales.
+- `relay.mjs` generates profiles and keys, verifies downloaded binaries, and tests TCP and UDP.
+- `windows.ps1` previews, applies, checks, and restores the Windows profile.
+- `linux/run.sh` creates and removes the isolated network session.
+- `server/` installs the Linux relay as a service and preserves the previous configuration if installation fails.
+- `releases.json` pins third-party binary versions and hashes. The tools download those binaries as needed and generate private profiles and credentials locally.

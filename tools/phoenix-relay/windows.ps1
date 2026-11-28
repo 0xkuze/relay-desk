@@ -21,7 +21,7 @@ function Get-RelayRules {
         $rule = @(Get-NetFirewallRule -DisplayName $name)
         if ($rule.Count -ne 1 -or ($rule[0] | Get-NetFirewallApplicationFilter).Program -ne $proxyExe -or
             $rule[0].Direction -ne 'Inbound' -or $rule[0].Action -ne 'Allow') {
-            throw "No se encuentra la regla original de ProxiFyre $name."
+            throw "Could not find the original ProxiFyre rule $name."
         }
         $rule[0]
     }
@@ -52,7 +52,7 @@ function Restore-Snapshot($saved, [switch]$PreserveService) {
         [IO.File]::WriteAllText($configPath, $saved.Config)
     }
     foreach ($r in $saved.Rules) {
-        if ($r.Name -notin $names) { throw 'La copia tiene una regla inesperada.' }
+        if ($r.Name -notin $names) { throw 'The backup contains an unexpected rule.' }
         $rule = Get-NetFirewallRule -DisplayName $r.Name
         $rule | Set-NetFirewallRule -InterfaceAlias ([string[]]$r.Interfaces) -EdgeTraversalPolicy $r.Edge -Enabled $r.Enabled
         $rule | Get-NetFirewallAddressFilter | Set-NetFirewallAddressFilter -LocalAddress ([string[]]$r.LocalAddress) -RemoteAddress ([string[]]$r.RemoteAddress)
@@ -65,15 +65,15 @@ function Get-RedirectPorts {
     $daemon = Get-CimInstance Win32_Service -Filter "Name='$service'"
     $pathPattern = '^"?' + [regex]::Escape($proxyExe) + '(?:"|\s|$)'
     if (!$daemon -or !$daemon.ProcessId -or $daemon.PathName -notmatch $pathPattern) {
-        throw 'El servicio original de ProxiFyre no está activo.'
+        throw 'The original ProxiFyre service is not running.'
     }
     $tcp = @(Get-NetTCPConnection -OwningProcess $daemon.ProcessId -State Listen |
         Where-Object LocalAddress -eq '0.0.0.0')
     $udp = @(Get-NetUDPEndpoint -OwningProcess $daemon.ProcessId |
         Where-Object LocalAddress -eq '0.0.0.0' | Sort-Object CreationTime)
-    if ($tcp.Count -ne 1 -or !$udp.Count) { throw 'No se identificaron los listeners IPv4 de ProxiFyre.' }
+    if ($tcp.Count -ne 1 -or !$udp.Count) { throw 'Could not identify the ProxiFyre IPv4 listeners.' }
     if ($udp.Count -gt 1 -and $udp[0].CreationTime -eq $udp[1].CreationTime) {
-        throw 'Hay dos sockets UDP con la misma hora inicial. Cierra Phoenix y repite Apply.'
+        throw 'Two UDP sockets have the same creation time. Close Phoenix and run Apply again.'
     }
     @{ 'ProxiFyre (TCP-In)' = $tcp[0].LocalPort; 'ProxiFyre (UDP-In)' = $udp[0].LocalPort }
 }
@@ -82,41 +82,41 @@ if ($Action -in 'Apply', 'Restore') {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)
     if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        throw 'Abre PowerShell 7 como administrador para aplicar o restaurar el perfil.'
+        throw 'Open PowerShell 7 as administrator to apply or restore the profile.'
     }
 }
 
 if ($Action -eq 'Restore') {
     $saved = Get-Content -LiteralPath $Backup -Raw | ConvertFrom-Json -AsHashtable
     if (@($saved.Rules).Count -ne 2 -or @($saved.Rules.Name | Sort-Object -Unique).Count -ne 2) {
-        throw 'La copia debe contener las dos reglas originales.'
+        throw 'The backup must contain both original rules.'
     }
     Restore-Snapshot $saved
-    Write-Host 'Se restauró el perfil original de ProxiFyre.'
+    Write-Host 'The original ProxiFyre profile was restored.'
     return
 }
 
 $exact = (Get-Item -LiteralPath $Executable).FullName
 if ([IO.Path]::GetFileName($exact) -notin @('Discord.exe', 'DiscordCanary.exe', 'DiscordPTB.exe', 'discord-phoenix.exe', 'discord-desktop.exe')) {
-    throw 'Selecciona el ejecutable real de una instalación de Phoenix o Discord.'
+    throw 'Select the actual executable from a Phoenix or Discord installation.'
 }
 $client = Get-Content -LiteralPath $Profile -Raw | ConvertFrom-Json -AsHashtable
 if (@($client.locals).Count -ne 1 -or $client.locals[0].protocol -ne 'socks' -or
     $client.locals[0].local_address -ne '127.0.0.1' -or $client.locals[0].mode -ne 'tcp_and_udp') {
-    throw 'Se requiere un perfil TCP y UDP de sslocal ligado a 127.0.0.1.'
+    throw 'An sslocal profile bound to 127.0.0.1 with TCP and UDP enabled is required.'
 }
 $port = [int]$client.locals[0].local_port
-if ($port -lt 1024 -or $port -gt 65535) { throw 'Puerto SOCKS local inválido.' }
+if ($port -lt 1024 -or $port -gt 65535) { throw 'Invalid local SOCKS port.' }
 
 if (!$InterfaceAlias) {
     $routes = @(Find-NetRoute -RemoteIPAddress $client.server | Where-Object { $_.IPAddress })
-    if ($routes.Count -ne 1) { throw 'Indica el adaptador de salida con -InterfaceAlias.' }
+    if ($routes.Count -ne 1) { throw 'Specify the outbound adapter with -InterfaceAlias.' }
     $InterfaceAlias = $routes[0].InterfaceAlias
 }
 $addresses = @(Get-NetIPAddress -InterfaceAlias $InterfaceAlias -AddressFamily IPv4 |
     Where-Object { $_.AddressState -eq 'Preferred' -and $_.IPAddress -notmatch '^(127\.|169\.254\.)' })
 if ($LocalAddress) { $addresses = @($addresses | Where-Object IPAddress -eq $LocalAddress) }
-if ($addresses.Count -ne 1) { throw 'Indica una sola IPv4 activa de ese adaptador con -LocalAddress.' }
+if ($addresses.Count -ne 1) { throw 'Specify one active IPv4 address on that adapter with -LocalAddress.' }
 $address = $addresses[0].IPAddress
 
 $before = Read-Snapshot
@@ -127,21 +127,21 @@ $matching = $allRules.Count -eq 1 -and @($allRules[0].appNames).Count -eq 1 -and
     $allRules[0].supportedProtocols -contains 'TCP' -and $allRules[0].supportedProtocols -contains 'UDP' -and
     $allRules[0].supportedAddressFamilies -contains 'IPv4'
 if ($Action -eq 'Check') {
-    if (!$matching) { throw 'El perfil activo no coincide con el ejecutable y proxy seleccionados.' }
+    if (!$matching) { throw 'The active profile does not match the selected executable and proxy.' }
     $live = Get-RedirectPorts
     foreach ($rule in $before.Rules) {
         if (@($rule.LocalPort).Count -ne 1 -or [string]$rule.LocalPort[0] -ne [string]$live[$rule.Name] -or
             $rule.LocalAddress -notcontains $address -or $rule.Interfaces -notcontains $InterfaceAlias -or
             $rule.Enabled -ne 'True') {
-            throw 'El listener o el adaptador cambió. Cierra Phoenix y vuelve a ejecutar Apply.'
+            throw 'The listener or adapter changed. Close Phoenix and run Apply again.'
         }
     }
-    Write-Host 'Los dos listeners activos coinciden con las reglas acotadas.'
+    Write-Host 'Both active listeners match the scoped firewall rules.'
     return
 }
 if ($allRules.Count -gt 1 -or ($allRules.Count -eq 1 -and
     (@($allRules[0].appNames).Count -ne 1 -or $allRules[0].appNames[0] -ne $exact))) {
-    throw 'ProxiFyre tiene otro perfil. Este script evita reemplazar reglas de otros programas.'
+    throw 'ProxiFyre already has a profile for other applications. Create a separate profile.'
 }
 $config.proxies = @(@{
     id = 'phoenix-relay'
@@ -154,21 +154,21 @@ $config.proxies = @(@{
 $config.dns = @{ mode = 'Direct' }
 $config.bypassLan = $true
 [pscustomobject]@{
-    Ejecutable = $exact
+    Executable = $exact
     Proxy = "127.0.0.1:$port"
-    Protocolos = 'TCP y UDP'
-    Adaptador = $InterfaceAlias
-    IPv4Local = $address
-    Reglas = 'Solo los listeners TCP y UDP de ProxiFyre en el adaptador seleccionado.'
+    Protocols = 'TCP and UDP'
+    Adapter = $InterfaceAlias
+    LocalIPv4 = $address
+    Rules = 'ProxiFyre TCP and UDP listeners on the selected adapter only.'
 } | Format-List
 if ($Action -eq 'Preview') { return }
 if ($KeepRunning -and (!$matching -or !$before.WasRunning)) {
-    throw 'KeepRunning solo sirve para acotar los listeners de un perfil de Phoenix TCP/UDP que ya está activo.'
+    throw 'KeepRunning requires an active Phoenix profile with TCP and UDP enabled.'
 }
 
 $listeners = @(Get-NetTCPConnection -LocalAddress '127.0.0.1' -LocalPort $port -State Listen)
 if ($listeners.Count -ne 1 -or (Get-Process -Id $listeners[0].OwningProcess).ProcessName -ne 'sslocal') {
-    throw 'Inicia sslocal y ejecuta doctor antes de aplicar el perfil.'
+    throw 'Start sslocal and run doctor before applying the profile.'
 }
 $backupFile = [IO.Path]::GetFullPath($Backup)
 if (!(Test-Path -LiteralPath $backupFile)) {
@@ -205,7 +205,7 @@ try {
     throw
 }
 if ($KeepRunning) {
-    Write-Host "Reglas acotadas al proceso y a los puertos activos. Copia de restauración en $backupFile."
+    Write-Host "Rules are scoped to the process and its active ports. Backup saved to $backupFile."
 } else {
-    Write-Host "Perfil aplicado. Cierra por completo el cliente y vuelve a abrirlo. Copia de restauración en $backupFile."
+    Write-Host "Profile applied. Quit the client completely and reopen it. Backup saved to $backupFile."
 }

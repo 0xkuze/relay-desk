@@ -1,4 +1,7 @@
-use crate::config::{Preferences, Settings};
+use crate::{
+    CONNECTED_STATUS,
+    config::{Preferences, Settings},
+};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -36,7 +39,7 @@ const NO_WINDOW: u32 = 0x0800_0000;
 
 fn system_tool(name: &str) -> Result<PathBuf> {
     Ok(
-        PathBuf::from(env::var_os("SystemRoot").context("No se encontró SystemRoot.")?)
+        PathBuf::from(env::var_os("SystemRoot").context("Could not find SystemRoot.")?)
             .join("System32")
             .join(name),
     )
@@ -55,14 +58,14 @@ fn tool(name: &str, args: &[&str]) -> Result<String> {
             &output.stderr
         });
         let summary: String = error.trim().chars().take(200).collect();
-        bail!("{name} devolvió el código {code}. {summary}");
+        bail!("{name} exited with code {code}. {summary}");
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 fn program_files() -> Result<PathBuf> {
     Ok(PathBuf::from(
-        env::var_os("ProgramFiles").context("No se encontró Program Files.")?,
+        env::var_os("ProgramFiles").context("Could not find Program Files.")?,
     ))
 }
 
@@ -74,7 +77,22 @@ pub fn status() -> String {
     install_dir()
         .ok()
         .and_then(|dir| fs::read_to_string(dir.join("status.txt")).ok())
-        .unwrap_or_else(|| "Sin configurar".into())
+        .map(|stored| display_status(&stored).to_owned())
+        .unwrap_or_else(|| "Setup required".into())
+}
+
+fn display_status(stored: &str) -> &str {
+    // Read status files written by the 0.1.0 Windows worker during upgrades.
+    match stored {
+        "Activo · solo Discord" => CONNECTED_STATUS,
+        "Iniciando" => "Starting",
+        "Detenido" => "Stopped",
+        "Esperando la red o ProxiFyre" => "Waiting for the network or ProxiFyre",
+        previous if previous.starts_with("Pendiente · ") => {
+            "The relay needs attention. Save settings to update the background worker."
+        }
+        current => current,
+    }
 }
 
 fn write_status(value: &str) {
@@ -87,7 +105,7 @@ fn write_status(value: &str) {
 }
 
 pub fn report_error(error: &anyhow::Error) {
-    write_status(&format!("Pendiente · {error}"));
+    write_status(&format!("Pending · {error}"));
 }
 
 fn wide(value: &std::ffi::OsStr) -> Vec<u16> {
@@ -114,7 +132,7 @@ pub fn elevate(action: &str, path: Option<&Path>) -> Result<()> {
             0,
         )
     };
-    ensure!((result as usize) > 32, "Windows no autorizó el cambio.");
+    ensure!((result as usize) > 32, "Windows did not approve the change.");
     Ok(())
 }
 
@@ -122,9 +140,9 @@ fn secure_dir(path: &Path, read_by_users: bool) -> Result<()> {
     fs::create_dir_all(path)?;
     ensure!(
         fs::symlink_metadata(path)?.file_attributes() & 0x400 == 0,
-        "La ruta de instalación es un enlace."
+        "The installation path is a link."
     );
-    let path = path.to_str().context("Ruta de instalación inválida.")?;
+    let path = path.to_str().context("Invalid installation path.")?;
     let mut args = vec![
         path,
         "/inheritance:r",
@@ -157,7 +175,7 @@ fn account_sid() -> Result<String> {
                     .bytes()
                     .all(|ch| ch.is_ascii_digit() || ch == b'-')
         })
-        .context("No se encontró el SID de Windows.")?;
+        .context("Could not find the Windows user SID.")?;
     Ok(sid.to_owned())
 }
 
@@ -179,7 +197,7 @@ pub fn setup(path: &Path) -> Result<()> {
             ensure!(
                 private.join("settings.json").is_file()
                     && fs::symlink_metadata(&image)?.file_attributes() & 0x400 == 0,
-                "El archivo existente no parece una instalación de Relay Desk."
+                "The existing file does not appear to be a Relay Desk installation."
             );
             let _ = tool("schtasks.exe", &["/End", "/TN", TASK]);
         }
@@ -203,7 +221,7 @@ pub fn setup(path: &Path) -> Result<()> {
         if let Err(error) = updated {
             let _ = fs::remove_file(&staged);
             return Err(error)
-                .context("Cierra la ventana de la copia instalada y vuelve a configurar.");
+                .context("Close the installed copy of Relay Desk and save settings again.");
         }
     }
 
@@ -230,7 +248,7 @@ pub fn setup(path: &Path) -> Result<()> {
 <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><StartWhenAvailable>true</StartWhenAvailable><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><RestartOnFailure><Interval>PT1M</Interval><Count>8</Count></RestartOnFailure></Settings>
 <Actions Context="Relay"><Exec><Command>{}</Command><Arguments>--worker</Arguments></Exec></Actions>
 </Task>"#,
-        xml(image.to_str().context("Ruta de instalación inválida.")?)
+        xml(image.to_str().context("Invalid installation path.")?)
     );
     let task = private.join("task.xml");
     let xml_bytes: Vec<_> = std::iter::once(0xfeffu16)
@@ -245,11 +263,11 @@ pub fn setup(path: &Path) -> Result<()> {
             "/TN",
             TASK,
             "/XML",
-            task.to_str().context("Ruta de tarea inválida.")?,
+            task.to_str().context("Invalid scheduled task path.")?,
             "/F",
         ],
     )?;
-    write_status("Iniciando");
+    write_status("Starting");
     tool("schtasks.exe", &["/Run", "/TN", TASK])?;
     Ok(())
 }
@@ -264,7 +282,7 @@ pub fn control(start: bool) -> Result<()> {
         tool("schtasks.exe", &["/End", "/TN", TASK])?;
         tool("sc.exe", &["stop", "ProxiFyreService"])?;
     }
-    write_status(if start { "Iniciando" } else { "Detenido" });
+    write_status(if start { "Starting" } else { "Stopped" });
     Ok(())
 }
 
@@ -290,7 +308,7 @@ fn ensure_active_profile(settings: &Settings) -> Result<()> {
     let config = serde_json::from_slice(&fs::read(path)?)?;
     ensure!(
         matches_profile(&config, settings),
-        "ProxiFyre ya no tiene el perfil exclusivo de Discord. Revisa la configuración."
+        "ProxiFyre is missing its Discord-only profile. Check the configuration."
     );
     Ok(())
 }
@@ -299,7 +317,7 @@ fn configure_proxifyre(settings: &Settings) -> Result<()> {
     let base = program_files()?.join("ProxiFyre");
     ensure!(
         base.join("ProxiFyre.exe").is_file(),
-        "Instala ProxiFyre 2.7 con su driver primero."
+        "Install ProxiFyre 2.7 and its driver first."
     );
     let path = base.join("app-config.json");
     let original = fs::read(&path)?;
@@ -309,24 +327,24 @@ fn configure_proxifyre(settings: &Settings) -> Result<()> {
     }
     let rules = config["proxies"]
         .as_array()
-        .context("El perfil de ProxiFyre no es válido.")?;
+        .context("The ProxiFyre profile is invalid.")?;
     let discord = settings
         .discord
         .to_str()
-        .context("Ruta de Discord inválida.")?;
+        .context("Invalid Discord path.")?;
     if let [rule] = rules.as_slice() {
         let names = rule["appNames"]
             .as_array()
-            .context("No se pudo verificar el alcance de ProxiFyre.")?;
+            .context("Could not verify which applications ProxiFyre routes.")?;
         ensure!(
             names.len() == 1
                 && names[0]
                     .as_str()
                     .is_some_and(|name| name.eq_ignore_ascii_case(discord)),
-            "ProxiFyre tiene reglas para otros programas. Crea un perfil separado."
+            "ProxiFyre has rules for other apps. Create a separate profile."
         );
     } else if !rules.is_empty() {
-        bail!("ProxiFyre tiene reglas para otros programas. Crea un perfil separado.");
+        bail!("ProxiFyre has rules for other apps. Create a separate profile.");
     }
     let backup = install_dir()?.join("private/proxifyre-before.json");
     if !backup.exists() {
@@ -405,7 +423,7 @@ fn rows<T: Copy>(
     for _ in 0..3 {
         ensure!(
             bytes > 0 && bytes < 8_000_000,
-            "Tamaño de tabla de conexiones inválido."
+            "Invalid connection table size."
         );
         let mut buffer = vec![0u64; (bytes as usize).div_ceil(8)];
         let result = fetch(buffer.as_mut_ptr().cast(), &mut bytes);
@@ -418,7 +436,7 @@ fn rows<T: Copy>(
         let count = buffer[0] as u32 as usize;
         ensure!(
             offset + count * size_of::<T>() <= buffer.len() * 8,
-            "Tabla de conexiones incompleta."
+            "Incomplete connection table."
         );
         // Windows lays each row out using the corresponding repr(C) MIB table.
         return Ok(unsafe {
@@ -426,7 +444,7 @@ fn rows<T: Copy>(
                 .to_vec()
         });
     }
-    bail!("La tabla de conexiones cambió durante la lectura.")
+    bail!("The connection table changed while it was being read.")
 }
 
 fn listener_ports(pid: u32) -> Result<(u16, u16)> {
@@ -450,7 +468,7 @@ fn listener_ports(pid: u32) -> Result<(u16, u16)> {
         tcp.len() == 1
             && !udp.is_empty()
             && (udp.len() == 1 || udp[0].liCreateTimestamp != udp[1].liCreateTimestamp),
-        "No se identificaron los dos listeners IPv4 de ProxiFyre."
+        "Could not identify both ProxiFyre IPv4 listeners."
     );
     Ok((
         u16::from_be(tcp[0].dwLocalPort as u16),
@@ -498,7 +516,7 @@ fn route_ports(local: Ipv4Addr, tcp: u16, udp: u16) -> Result<()> {
                 "enable=yes",
             ],
         )
-        .with_context(|| format!("Regla {protocol}, destino local {local}:{port}"))?;
+        .with_context(|| format!("{protocol} rule for local destination {local}:{port}"))?;
     }
     Ok(())
 }
@@ -517,7 +535,7 @@ fn local_relay_pid(port: u16) -> Result<Option<u32>> {
     }
     ensure!(
         listeners.len() == 1 && listeners[0].dwLocalAddr == loopback,
-        "El puerto del relay debe estar ligado exclusivamente a 127.0.0.1."
+        "The relay port must be bound to 127.0.0.1 only."
     );
     Ok(Some(listeners[0].dwOwningPid))
 }
@@ -548,7 +566,7 @@ fn allow_existing_relay(pid: u32) -> Result<()> {
                 .file_name()
                 .is_some_and(|name| name.eq_ignore_ascii_case("sslocal.exe"))
             && fs::metadata(path)?.len() < 32 * 1024 * 1024,
-        "Otro programa ocupa el puerto del relay."
+        "Another application is using the relay port."
     );
     let digest = Sha256::digest(fs::read(path)?);
     let verified = [
@@ -558,7 +576,7 @@ fn allow_existing_relay(pid: u32) -> Result<()> {
     ];
     ensure!(
         digest[..] == verified,
-        "El sslocal existente no es la versión verificada para la migración."
+        "The running sslocal is not the verified version supported for migration."
     );
     Ok(())
 }
@@ -615,10 +633,10 @@ pub fn worker() -> Result<()> {
         match current {
             Ok(Some(value)) => {
                 observed = Some(value);
-                write_status("Activo · solo Discord");
+                write_status(CONNECTED_STATUS);
             }
-            Ok(None) => write_status("Esperando la red o ProxiFyre"),
-            Err(error) => write_status(&format!("Pendiente · {error:#}")),
+            Ok(None) => write_status("Waiting for the network or ProxiFyre"),
+            Err(error) => write_status(&format!("Pending · {error:#}")),
         }
         let delay = if observed.is_none() && startup_checks < 8 {
             startup_checks += 1;
@@ -647,6 +665,12 @@ pub fn serve_socks(json: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_worker_status_preserves_the_connected_state() {
+        assert_eq!(display_status("Activo · solo Discord"), CONNECTED_STATUS);
+        assert_eq!(display_status(CONNECTED_STATUS), CONNECTED_STATUS);
+    }
 
     #[test]
     fn active_profile_must_be_exclusive_and_udp_enabled() {

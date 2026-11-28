@@ -2,11 +2,11 @@
 set -euo pipefail
 
 if [[ $EUID != 0 || -z ${SUDO_USER:-} || $SUDO_USER == root || $# -lt 4 || $3 != -- ]]; then
-  echo "Uso: sudo --preserve-env=DISPLAY,WAYLAND_DISPLAY,XDG_RUNTIME_DIR,DBUS_SESSION_BUS_ADDRESS,XAUTHORITY bash linux/run.sh <sing-box> <perfil-linux> -- <programa> [argumentos]" >&2
+  echo "Usage: sudo --preserve-env=DISPLAY,WAYLAND_DISPLAY,XDG_RUNTIME_DIR,DBUS_SESSION_BUS_ADDRESS,XAUTHORITY bash linux/run.sh <sing-box> <linux-profile> -- <program> [arguments]" >&2
   exit 2
 fi
 for dependency in ip slirp4netns runuser realpath nft node; do command -v "$dependency" >/dev/null; done
-[[ -c /dev/net/tun ]] || { echo "Falta /dev/net/tun." >&2; exit 1; }
+[[ -c /dev/net/tun ]] || { echo "Could not find /dev/net/tun." >&2; exit 1; }
 sing=$(realpath -- "$1")
 config=$(realpath -- "$2")
 shift 3
@@ -88,7 +88,7 @@ status=$?
 set -e
 if [[ ${completed:-} != "$appPid" ]]; then
   kill "$appPid" 2>/dev/null || true
-  echo "El relay se detuvo y la sesión aislada terminó." >&2
+  echo "The relay stopped and the isolated session ended." >&2
   exit 1
 fi
 exit "$status"

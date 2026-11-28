@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $EUID != 0 || $# != 3 ]]; then
-  echo "Uso: sudo bash server/install.sh <ssserver-verificado> <server.json> <clients.acl>" >&2
+  echo "Usage: sudo bash server/install.sh <verified-ssserver> <server.json> <clients.acl>" >&2
   exit 2
 fi
 
@@ -35,7 +35,7 @@ cleanup() {
   status=$?
   trap - EXIT
   if [[ $status != 0 ]]; then
-    echo "La instalación falló. Restaurando este servicio." >&2
+    echo "Installation failed. Restoring the previous service configuration." >&2
     systemctl stop "$unit" >/dev/null 2>&1 || true
     for i in "${!live_paths[@]}"; do
       if [[ -f "$staging/$i" ]]; then cp -p -- "$staging/$i" "${live_paths[$i]}";
@@ -60,4 +60,4 @@ systemctl restart "$unit"
 sleep 2
 systemctl is-active --quiet "$unit"
 systemctl enable "$unit"
-echo "Relay activo. Comprueba TCP y UDP desde el cliente con node relay.mjs doctor."
+echo "The relay is running. Check TCP and UDP from the client with node relay.mjs doctor."

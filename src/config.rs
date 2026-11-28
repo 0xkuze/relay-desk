@@ -48,7 +48,7 @@ pub struct Settings {
 
 pub fn app_dir() -> Result<PathBuf> {
     let dirs = ProjectDirs::from("org", "Relay Desk", "Relay Desk")
-        .context("No se encontró el directorio de configuración del usuario.")?;
+        .context("Could not find the user's configuration directory.")?;
     Ok(dirs.config_dir().to_owned())
 }
 
@@ -69,7 +69,7 @@ pub fn save_preferences(prefs: &Preferences) -> Result<PathBuf> {
 }
 
 pub fn canonical_discord(path: &Path) -> Result<PathBuf> {
-    let full = fs::canonicalize(path).context("No se encontró el ejecutable de Discord.")?;
+    let full = fs::canonicalize(path).context("Could not find the Discord executable.")?;
     let name = full
         .file_name()
         .and_then(|value| value.to_str())
@@ -91,15 +91,15 @@ pub fn canonical_discord(path: &Path) -> Result<PathBuf> {
                 || (!cfg!(windows)
                     && name.starts_with("discord-desktop")
                     && name.ends_with(".appimage"))),
-        "Selecciona el ejecutable real de Discord o Phoenix."
+        "Select the actual Discord or Phoenix executable."
     );
     #[cfg(windows)]
     {
-        let text = full.to_str().context("Ruta de Discord inválida.")?;
+        let text = full.to_str().context("Invalid Discord path.")?;
         let ordinary = text.strip_prefix(r"\\?\").unwrap_or(text);
         ensure!(
             ordinary.as_bytes().get(1) == Some(&b':'),
-            "Discord debe estar en un disco local."
+            "Discord must be installed on a local drive."
         );
         return Ok(PathBuf::from(ordinary));
     }
@@ -110,11 +110,11 @@ pub fn canonical_discord(path: &Path) -> Result<PathBuf> {
 impl Settings {
     pub fn import(prefs: &Preferences) -> Result<Self> {
         let imported: Import = serde_json::from_slice(
-            &fs::read(&prefs.profile).context("No se pudo abrir el perfil de la VPS.")?,
+            &fs::read(&prefs.profile).context("Could not open the VPS profile.")?,
         )
-        .context("El archivo no es un perfil válido.")?;
+        .context("The file is not a valid profile.")?;
         let [local] = imported.locals.as_slice() else {
-            bail!("El perfil debe tener un único listener SOCKS.");
+            bail!("The profile must have exactly one SOCKS listener.");
         };
         ensure!(
             imported.method == METHOD
@@ -122,7 +122,7 @@ impl Settings {
                 && local.protocol == "socks"
                 && local.local_address == Ipv4Addr::LOCALHOST
                 && local.mode == "tcp_and_udp",
-            "Usa un perfil Shadowsocks TCP/UDP en 127.0.0.1."
+            "Use a TCP and UDP Shadowsocks profile on 127.0.0.1."
         );
         let settings = Self {
             server: imported.server,
@@ -146,22 +146,22 @@ impl Settings {
                 && !self.server.is_link_local()
                 && !self.server.is_documentation()
                 && !(a[0] == 100 && (64..=127).contains(&a[1])),
-            "Indica una IPv4 pública de la VPS."
+            "Enter the public IPv4 address of the VPS."
         );
         ensure!(
             self.server_port >= 1024 && self.local_port >= 1024,
-            "Usa puertos entre 1024 y 65535."
+            "Use ports between 1024 and 65535."
         );
         ensure!(
             STANDARD
                 .decode(self.password.as_bytes())
                 .map(|key| key.len() == 32)
                 .unwrap_or(false),
-            "El perfil necesita una clave de 32 bytes en Base64."
+            "The profile requires a Base64-encoded 32-byte key."
         );
         ensure!(
             canonical_discord(&self.discord)? == self.discord,
-            "La ruta guardada de Discord ya no coincide."
+            "The saved Discord path no longer matches the executable."
         );
         Ok(())
     }

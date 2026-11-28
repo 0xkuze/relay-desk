@@ -13,12 +13,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
+const CONNECTED_STATUS: &str = "Connected · Discord only";
+
 fn run(args: &[OsString]) -> Result<()> {
     let action = args.first().and_then(|s| s.to_str()).unwrap_or_default();
     let arg_path = || {
         args.get(1)
             .map(Path::new)
-            .context("Falta el archivo de configuración.")
+            .context("The configuration file is required.")
     };
     match action {
         #[cfg(windows)]
@@ -35,7 +37,9 @@ fn run(args: &[OsString]) -> Result<()> {
         "--prepare" => {
             let prefs = config::Preferences {
                 profile: arg_path()?.to_owned(),
-                discord: PathBuf::from(args.get(2).context("Falta el ejecutable de Discord.")?),
+                discord: PathBuf::from(
+                    args.get(2).context("The Discord executable is required.")?,
+                ),
                 start_on_login: args.get(3).is_some_and(|x| x == "--autostart"),
             };
             config::Settings::import(&prefs)?;

@@ -1,4 +1,5 @@
 use crate::config::{self, Preferences, Settings};
+use crate::CONNECTED_STATUS;
 use anyhow::Result;
 use rune::tok::type_;
 use rune::{
@@ -26,9 +27,9 @@ fn status() -> String {
     #[cfg(windows)]
     return crate::windows::status();
     #[cfg(target_os = "linux")]
-    return "Sesión aislada disponible".into();
+    return "Isolated session available".into();
     #[cfg(not(any(windows, target_os = "linux")))]
-    return "Usa una VM Linux para el tráfico".into();
+    return "Use a Linux VM to route Discord traffic".into();
 }
 
 impl State {
@@ -66,11 +67,11 @@ impl State {
         self.feedback = match result {
             Ok(()) => {
                 if cfg!(windows) {
-                    "Acepta el permiso de Windows y pulsa Actualizar.".into()
+                    "Approve the Windows prompt and click Refresh.".into()
                 } else if cfg!(target_os = "linux") {
-                    "Acepta el permiso para abrir Discord en la sesión aislada.".into()
+                    "Approve the prompt to open Discord in an isolated session.".into()
                 } else {
-                    "Perfil guardado para configurar la VM.".into()
+                    "Profile saved for VM setup.".into()
                 }
             }
             Err(error) => error.to_string(),
@@ -121,7 +122,7 @@ fn text_muted(content: &str) -> El {
 }
 
 fn view(s: &State, _: &mut Cx<State>) -> El {
-    let is_ready = s.status.starts_with("Activo");
+    let is_ready = s.status == CONNECTED_STATUS;
     let label_color = ink("#e4e4e7");
     let connection = col()
         .key("connection")
@@ -149,18 +150,18 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 ),
         )
         .child(text_muted(
-            "Solo Phoenix o Discord. Las demás aplicaciones conservan su conexión.",
+            "Only Phoenix or Discord uses the relay. Other apps connect as usual.",
         ))
         .child(
             row()
                 .gap(8.0)
                 .child(
-                    button("Actualizar", "refresh", false)
+                    button("Refresh", "refresh", false)
                         .on_press(|s: &mut State| s.status = status()),
                 )
                 .child(if cfg!(windows) {
                     button(
-                        if is_ready { "Detener" } else { "Conectar" },
+                        if is_ready { "Stop" } else { "Connect" },
                         "connection-action",
                         false,
                     )
@@ -171,7 +172,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                             s.feedback = crate::windows::elevate(action, None)
                                 .err()
                                 .map(|e| e.to_string())
-                                .unwrap_or_else(|| "Acepta el permiso y pulsa Actualizar.".into());
+                                .unwrap_or_else(|| "Approve the prompt and click Refresh.".into());
                         }
                         #[cfg(not(windows))]
                         let _ = s;
@@ -189,7 +190,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         .border(1.0, ink("#26262a"))
         .radius(11.0)
         .child(
-            text("Configuración")
+            text("Settings")
                 .font(type_::SECTION)
                 .color(ink("#fafafa")),
         )
@@ -198,7 +199,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 .w_full()
                 .gap(6.0)
                 .child(
-                    text("Perfil de la VPS")
+                    text("VPS profile")
                         .font(type_::LABEL)
                         .color(label_color),
                 )
@@ -210,22 +211,22 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                         .child(
                             field(
                                 &s.profile,
-                                "Perfil de la VPS",
-                                "Ruta a client.json",
+                                "VPS profile",
+                                "Path to client.json",
                                 "profile",
                             )
                             .grow(1.0)
                             .shrink()
                             .on_edit(|s: &mut State| &mut s.profile),
                         )
-                        .child(button("Elegir", "pick-profile", false).on_press_tx(
+                        .child(button("Browse", "pick-profile", false).on_press_tx(
                             |_: &mut State, tx: &mut Tx| {
                                 tx.open_file(
                                     FileDialogOptions {
-                                        title: "Selecciona el perfil de tu VPS".into(),
+                                        title: "Select your VPS profile".into(),
                                         ..FileDialogOptions::default()
                                     }
-                                    .filter("Perfil JSON", &["json"]),
+                                    .filter("JSON profile", &["json"]),
                                     |s: &mut State, answer, _| match answer {
                                         Ok(Some(path)) => {
                                             s.profile.replace_text(path.to_string_lossy())
@@ -243,15 +244,15 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 .w_full()
                 .gap(6.0)
                 .child(
-                    text("Ejecutable de Discord")
+                    text("Discord executable")
                         .font(type_::LABEL)
                         .color(label_color),
                 )
                 .child(
                     field(
                         &s.discord,
-                        "Ejecutable de Discord",
-                        "Ruta al ejecutable",
+                        "Discord executable",
+                        "Path to the executable",
                         "discord",
                     )
                     .on_edit(|s: &mut State| &mut s.discord),
@@ -263,7 +264,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         let toggle = el()
             .key("autostart")
             .role("switch")
-            .label("Iniciar con Windows")
+            .label("Start with Windows")
             .focusable(true)
             .checked(s.autostart)
             .size(38.0, 21.0)
@@ -284,16 +285,16 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 .py(1.0)
                 .child(toggle)
                 .child(
-                    text("Iniciar con Windows")
+                    text("Start with Windows")
                         .font(type_::LABEL)
                         .color(label_color),
                 ),
         );
     }
     let action = if cfg!(target_os = "linux") {
-        "Abrir Discord aislado"
+        "Open isolated Discord"
     } else {
-        "Guardar configuración"
+        "Save settings"
     };
     options = options.child(button(action, "save", true).on_press(State::apply));
     if !s.feedback.is_empty() {
@@ -316,7 +317,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                         .font(type_::TITLE)
                         .color(ink("#fafafa")),
                 )
-                .child(text_muted("Conexión de Discord a través de tu VPS.")),
+                .child(text_muted("Route Discord through your VPS.")),
         )
         .child(connection)
         .child(options)
@@ -325,7 +326,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
 pub fn show() {
     rune::run(AppSpec {
         scenes: &[("connected", |s: &mut State| {
-            s.status = "Activo · solo Discord".into();
+            s.status = CONNECTED_STATUS.into();
             s.autostart = true;
             s.profile.replace_text("C:\\Relay\\client.json");
             s.discord.replace_text("C:\\Apps\\Discord.exe");

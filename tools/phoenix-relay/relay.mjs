@@ -20,33 +20,33 @@ const readJson = async (path) => JSON.parse(await readFile(path, 'utf8'));
 function port(value, label) {
   const parsed = Number(value);
   if (!/^\d+$/.test(String(value)) || !Number.isInteger(parsed) || parsed < 1024 || parsed > 65535) {
-    throw new Error(label + ' debe estar entre 1024 y 65535.');
+    throw new Error(label + ' must be between 1024 and 65535.');
   }
   return parsed;
 }
 
 export function publicIpv4(value) {
-  if (!isIPv4(value)) throw new Error('Indica una IPv4 pública literal.');
+  if (!isIPv4(value)) throw new Error('Enter a public IPv4 address.');
   const [a, b, c] = value.split('.').map(Number);
   const reserved = a === 0 || a === 10 || a === 127 || a >= 224 ||
     (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) ||
     (a === 172 && b >= 16 && b <= 31) || (a === 192 && (b === 168 || (b === 0 && c <= 2))) ||
     (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) ||
     (a === 203 && b === 0 && c === 113);
-  if (reserved) throw new Error('Indica una IPv4 pública enrutable.');
+  if (reserved) throw new Error('Enter a publicly routable IPv4 address.');
   return value;
 }
 
 function checkedRun(program, args, options = {}) {
   const result = spawnSync(program, args, { stdio: 'inherit', ...options });
-  if (result.error || result.status !== 0) throw new Error(program + ' falló.');
+  if (result.error || result.status !== 0) throw new Error(program + ' failed.');
   return result.stdout;
 }
 
 function restrictWindowsDirectory(path) {
   const identity = checkedRun('whoami.exe', ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', stdio: 'pipe' });
   const sid = identity.match(/S-1-[\d-]+/i)?.[0];
-  if (!sid) throw new Error('Windows no devolvió el SID de usuario.');
+  if (!sid) throw new Error('Windows did not return the user SID.');
   checkedRun('icacls.exe', [path, '/inheritance:r', '/grant:r', '*' + sid + ':(OI)(CI)F', '*S-1-5-18:(OI)(CI)F'],
     { stdio: 'pipe' });
 }
@@ -54,11 +54,11 @@ function restrictWindowsDirectory(path) {
 export function makeConfigs(server, clientIp, serverPort, localPort, password) {
   publicIpv4(server);
   publicIpv4(clientIp);
-  const shared = { server, server_port: port(serverPort, 'Puerto remoto'), password, method, mode: 'tcp_and_udp', no_delay: true };
+  const shared = { server, server_port: port(serverPort, 'Remote port'), password, method, mode: 'tcp_and_udp', no_delay: true };
   return {
     // Bind IPv4 on the guest even when the cloud provider NATs its public IP.
     server: { ...shared, server: '0.0.0.0' },
-    client: { ...shared, locals: [{ protocol: 'socks', local_address: loopback, local_port: port(localPort, 'Puerto local'), mode: 'tcp_and_udp' }] },
+    client: { ...shared, locals: [{ protocol: 'socks', local_address: loopback, local_port: port(localPort, 'Local port'), mode: 'tcp_and_udp' }] },
     acl: '[reject_all]\n[white_list]\n' + clientIp + '/32\n\n[outbound_block_list]\n' +
       ['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16',
         '172.16.0.0/12', '192.168.0.0/16', '224.0.0.0/4', '240.0.0.0/4',
@@ -71,11 +71,11 @@ export function makeConfigs(server, clientIp, serverPort, localPort, password) {
 export function makeLinuxConfig(client) {
   if (client.method !== method || client.mode !== 'tcp_and_udp' ||
       typeof client.password !== 'string' || !/^[A-Za-z0-9+/]{43}=$/.test(client.password)) {
-    throw new Error('Configuración del relay incompleta.');
+    throw new Error('Incomplete relay configuration.');
   }
   const server = publicIpv4(client.server);
   const relay = {
-    type: 'shadowsocks', tag: 'relay', server, server_port: port(client.server_port, 'Puerto remoto'),
+    type: 'shadowsocks', tag: 'relay', server, server_port: port(client.server_port, 'Remote port'),
     method, password: client.password,
   };
   return {
@@ -99,23 +99,23 @@ async function fetchBinary(tool, dest) {
   const suite = tool === 'sing-box' ? 'sing-box' : 'shadowsocks';
   const release = releases[suite];
   const asset = release.assets[process.platform + '-' + process.arch];
-  if (!asset) throw new Error('No hay binario fijado para esta arquitectura.');
+  if (!asset) throw new Error('No pinned binary is available for this architecture.');
   const [file, sha256] = asset;
   const work = await mkdtemp(join(tmpdir(), 'phoenix-fetch-'));
   const exe = tool + (process.platform === 'win32' ? '.exe' : '');
   try {
     const response = await fetch('https://github.com/' + release.repo + '/releases/download/' + release.tag + '/' + file,
       { signal: AbortSignal.timeout(90000) });
-    if (!response.ok) throw new Error('Descarga fallida (HTTP ' + response.status + ').');
+    if (!response.ok) throw new Error('Download failed (HTTP ' + response.status + ').');
     const contents = Buffer.from(await response.arrayBuffer());
-    if (createHash('sha256').update(contents).digest('hex') !== sha256) throw new Error('SHA-256 incorrecto.');
+    if (createHash('sha256').update(contents).digest('hex') !== sha256) throw new Error('SHA-256 checksum mismatch.');
     const archive = join(work, file);
     await writeFile(archive, contents, { mode: 0o600 });
     const member = suite === 'sing-box' ? file.replace(/\.(?:zip|tar\.gz)$/, '') + '/' + exe : exe;
     checkedRun('tar', ['-xf', archive, '-C', work, member]);
     await mkdir(dest, { recursive: true });
     await writeFile(join(dest, exe), await readFile(join(work, member)), { flag: 'wx', mode: 0o755 });
-    console.log(exe + ' verificado e instalado en ' + dest);
+    console.log(exe + ' verified and installed in ' + dest);
   } finally {
     await rm(work, { recursive: true, force: true });
   }
@@ -146,7 +146,7 @@ async function readExactly(socket, length) {
       if (data) { cleanup(); ok(data); }
     };
     const error = (err) => { cleanup(); fail(err); };
-    const close = () => error(new Error('Respuesta SOCKS5 incompleta.'));
+    const close = () => error(new Error('Incomplete SOCKS5 response.'));
     socket.on('readable', read);
     socket.once('error', error);
     socket.once('close', close);
@@ -160,7 +160,7 @@ async function requestSocks(localPort, command, address, destinationPort) {
   try {
     socket.write(Buffer.from([5, 1, 0]));
     const hello = await readExactly(socket, 2);
-    if (!hello.equals(Buffer.from([5, 0]))) throw new Error('SOCKS5 local rechazó el saludo.');
+    if (!hello.equals(Buffer.from([5, 0]))) throw new Error('The local SOCKS5 proxy rejected the handshake.');
     const target = isIPv4(address)
       ? Buffer.from([1, ...address.split('.').map(Number)])
       : Buffer.concat([Buffer.from([3, Buffer.byteLength(address)]), Buffer.from(address)]);
@@ -168,8 +168,8 @@ async function requestSocks(localPort, command, address, destinationPort) {
     trailer.writeUInt16BE(destinationPort);
     socket.write(Buffer.concat([Buffer.from([5, command, 0]), target, trailer]));
     const answer = await readExactly(socket, 4);
-    if (answer[0] !== 5 || answer[1] !== 0) throw new Error('SOCKS5 rechazó la operación (' + answer[1] + ').');
-    if (![1, 3, 4].includes(answer[3])) throw new Error('SOCKS5 devolvió un tipo de dirección inválido.');
+    if (answer[0] !== 5 || answer[1] !== 0) throw new Error('The SOCKS5 proxy rejected the request (' + answer[1] + ').');
+    if (![1, 3, 4].includes(answer[3])) throw new Error('The SOCKS5 proxy returned an invalid address type.');
     const addressLength = answer[3] === 1 ? 4 : answer[3] === 4 ? 16 : (await readExactly(socket, 1))[0];
     const endpoint = await readExactly(socket, addressLength + 2);
     return { socket, relay: [...endpoint.subarray(0, addressLength)].join('.'), port: endpoint.readUInt16BE(addressLength) };
@@ -185,7 +185,7 @@ function tlsIp(socket) {
     let answer = '';
     tls.setTimeout(8000, () => tls.destroy(new Error('Tiempo de espera HTTPS agotado.')));
     tls.on('error', fail);
-    tls.once('close', () => fail(new Error('La conexión HTTPS se cerró.')));
+    tls.once('close', () => fail(new Error('The HTTPS connection closed.')));
     tls.once('secureConnect', () => tls.write('GET /cdn-cgi/trace HTTP/1.1\r\nHost: ' + ipCheck + '\r\nConnection: close\r\n\r\n'));
     tls.setEncoding('utf8');
     tls.on('data', (part) => {
@@ -196,7 +196,7 @@ function tlsIp(socket) {
       const status = answer.match(/^HTTP\/1\.[01] (\d{3})\b/)?.[1];
       const ip = answer.match(/^ip=([^\r\n]+)$/m)?.[1];
       if (status === '200' && ip) ok(ip);
-      else fail(new Error('No se obtuvo la IP de salida HTTPS (' + (status ? 'HTTP ' + status : 'respuesta HTTP incompleta') + ').'));
+      else fail(new Error('Could not determine the HTTPS egress IP (' + (status ? 'HTTP ' + status : 'incomplete HTTP response') + ').'));
     });
   });
 }
@@ -210,7 +210,7 @@ function udpDns(proxy) {
   const udp = createSocket('udp4');
   return new Promise((ok, fail) => {
     let settled = false;
-    const timer = setTimeout(() => finish(new Error('UDP no recibió respuesta.')), 8500);
+    const timer = setTimeout(() => finish(new Error('No UDP response was received.')), 8500);
     function finish(error) {
       if (settled) return;
       settled = true;
@@ -230,18 +230,18 @@ function udpDns(proxy) {
 }
 
 async function doctor(client, direct, expectedIp) {
-  const localPort = port(client.locals?.[0]?.local_port ?? 19052, 'Puerto local');
+  const localPort = port(client.locals?.[0]?.local_port ?? 19052, 'Local port');
   const expected = publicIpv4(expectedIp ?? client.server);
   const tcp = direct ? await openTcp(ipCheck, 443) : (await requestSocks(localPort, 1, ipCheck, 443)).socket;
   try {
-    if (await tlsIp(tcp) !== expected) throw new Error('HTTPS salió por una IP distinta a la VPS.');
-    console.log('TCP OK · HTTPS salió por la VPS.');
+    if (await tlsIp(tcp) !== expected) throw new Error('The HTTPS egress IP did not match the VPS IP.');
+    console.log('TCP OK · HTTPS traffic went through the VPS.');
   } finally { tcp.destroy(); }
   const proxy = direct ? null : await requestSocks(localPort, 3, '0.0.0.0', 0);
   try {
-    if (proxy && !['0.0.0.0', loopback].includes(proxy.relay)) throw new Error('UDP devolvió un listener externo.');
+    if (proxy && !['0.0.0.0', loopback].includes(proxy.relay)) throw new Error('The proxy returned a non-local UDP listener.');
     await udpDns(proxy);
-    console.log('UDP OK · el resolver público respondió por la ruta configurada.');
+    console.log('UDP OK · The public resolver responded over the configured route.');
   } finally { proxy?.socket.destroy(); }
 }
 
@@ -250,9 +250,9 @@ async function checkDirectExit(client, expectedIp) {
   const socket = await openTcp(ipCheck, 443);
   try {
     if (await tlsIp(socket) === expected) {
-      throw new Error('El proceso externo salió por la misma IP que la VPS. Revisa el aislamiento desde el host.');
+      throw new Error('This process used the VPS IP. Check network isolation from the host.');
     }
-    console.log('Aislamiento OK · este proceso externo salió por una IP distinta a la VPS.');
+    console.log('Isolation OK · This process used a different egress IP from the VPS.');
   } finally { socket.destroy(); }
 }
 
@@ -272,10 +272,10 @@ async function main() {
     for (const [file, body] of Object.entries({ 'server.json': json(configs.server), 'client.json': json(configs.client), 'clients.acl': configs.acl })) {
       await writeFile(join(destination, file), body, { flag: 'wx', mode: 0o600 });
     }
-    console.log('Configuraciones privadas generadas en ' + destination);
+    console.log('Private configuration files created in ' + destination);
   } else if (action === 'fetch') {
     if (!['sslocal', 'ssserver', 'sing-box'].includes(v.tool) || (v.tool === 'ssserver' && process.platform !== 'linux')) {
-      throw new Error('Binario no admitido para esta plataforma.');
+      throw new Error('This binary is unavailable on the current platform.');
     }
     await fetchBinary(v.tool, resolve(v.bin ?? 'bin'));
   } else if (action === 'start') {
@@ -283,7 +283,7 @@ async function main() {
     const config = await readJson(v.config);
     if (config.locals?.length !== 1 || config.locals[0].local_address !== loopback ||
         config.locals[0].protocol !== 'socks' || config.mode !== 'tcp_and_udp') {
-      throw new Error('Usa un perfil privado con SOCKS5 local 127.0.0.1 y TCP/UDP.');
+      throw new Error('Use a private profile with a local SOCKS5 listener on 127.0.0.1 and TCP and UDP enabled.');
     }
     checkedRun(resolve(v.bin ?? join('bin', exe)), ['-c', resolve(v.config)]);
   } else if (action === 'doctor') {
@@ -291,12 +291,12 @@ async function main() {
   } else if (action === 'scope-check') {
     await checkDirectExit(await readJson(v.config), v['expect-ip']);
   } else if (action === 'linux-config') {
-    if (!v.output) throw new Error('Indica --output dentro del directorio privado.');
+    if (!v.output) throw new Error('Set --output to a path inside the private directory.');
     await writeFile(v.output, json(makeLinuxConfig(await readJson(v.config))),
       { mode: 0o600, flag: 'wx' });
-    console.log('Configuración creada en ' + v.output);
+    console.log('Configuration created at ' + v.output);
   } else {
-    console.log('Comandos disponibles: init, fetch, start, doctor, scope-check y linux-config. Consulta README.md.');
+    console.log('Available commands: init, fetch, start, doctor, scope-check, and linux-config. See README.md.');
     if (action && action !== 'help') process.exitCode = 1;
   }
 }

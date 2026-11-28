@@ -1,48 +1,50 @@
 # Relay Desk
 
-Relay Desk envía el tráfico TCP y UDP de Phoenix o Discord a través de una VPS propia. Sirve para probar otra ruta cuando la conexión de voz, cámara o pantalla compartida falla. En Windows selecciona el ejecutable del cliente y en Linux lo ejecuta en una sesión de red aislada. Las demás aplicaciones conservan la conexión habitual. La interfaz de escritorio está escrita en Rust con [Rune](https://github.com/anomalyco/rune) y sigue la estética de [shadcn/ui](https://ui.shadcn.com/).
+Relay Desk routes Phoenix or Discord TCP and UDP traffic through your own VPS. Use it to try a different network route when voice calls, video, or screen sharing fail. On Windows, it targets the selected client executable. On Linux, it launches the client in an isolated network session. Other apps keep their usual connection. The native desktop interface is written in Rust with [Rune](https://github.com/anomalyco/rune) and takes its visual cues from [shadcn/ui](https://ui.shadcn.com/).
 
-## Descargas
+## Downloads
 
-[Descargar la última versión](https://github.com/0xkuze/relay-desk/releases/latest)
+[Download the latest release](https://github.com/0xkuze/relay-desk/releases/latest)
 
-Elige el archivo que termina en la plataforma de tu equipo. `SHA256SUMS.txt` contiene la suma de cada descarga.
+Choose the archive for your operating system and processor. `SHA256SUMS.txt` contains the checksum for each download.
 
-| Sistema | Intel o AMD de 64 bits | ARM de 64 bits | Enrutamiento |
+| Operating system | 64-bit Intel or AMD | 64-bit ARM | Routing support |
 | --- | --- | --- | --- |
-| Windows 11 | `x86_64-pc-windows-msvc.zip` | `aarch64-pc-windows-msvc.zip` | Requiere el controlador ProxiFyre. El flujo se probó en x64. El controlador en ARM64 queda por validar. |
-| Linux | `x86_64-unknown-linux-gnu.tar.gz` | `aarch64-unknown-linux-gnu.tar.gz` | Usa un namespace de red. Los binarios se compilan con Ubuntu 24.04 y requieren bibliotecas compatibles. |
-| macOS | `x86_64-apple-darwin.tar.gz` | `aarch64-apple-darwin.tar.gz` | El binario abre la interfaz nativa. Para enrutar Discord, se usa la edición Linux dentro de una VM. |
+| Windows 11 | `x86_64-pc-windows-msvc.zip` | `aarch64-pc-windows-msvc.zip` | Requires the ProxiFyre driver. Routing has been tested on x64. ARM64 driver compatibility still needs verification. |
+| Linux | `x86_64-unknown-linux-gnu.tar.gz` | `aarch64-unknown-linux-gnu.tar.gz` | Uses a network namespace. Binaries are built on Ubuntu 24.04 and require compatible libraries. |
+| macOS | `x86_64-apple-darwin.tar.gz` | `aarch64-apple-darwin.tar.gz` | The macOS binary provides the native interface. Routing Discord requires the Linux build in a VM. |
 
-## Configuración
+## Setup
 
-1. Usa una VPS Linux bajo tu control. Sigue la [guía para instalar el relay y generar `client.json`](tools/phoenix-relay/README.md#1-crea-las-configuraciones). El servidor usa Shadowsocks con TCP y UDP y limita el acceso por IP de origen. Conserva en privado el perfil y las credenciales.
-2. Descarga el archivo de tu plataforma, descomprímelo y abre `relay-desk` o `relay-desk.exe`. Importa `client.json` en **Perfil de la VPS** y selecciona el ejecutable de Phoenix o Discord.
-3. Completa el paso de tu sistema y verifica voz, video y pantalla compartida con otra persona. La disponibilidad de cada función depende también de Discord, la cuenta y el cliente.
+1. Use a Linux VPS you control. Follow the [guide to install the relay and generate `client.json`](tools/phoenix-relay/README.md#1-generate-the-configuration-files). The server runs Shadowsocks with TCP and UDP and restricts access by source IP. Keep the profile and credentials private.
+2. Download and extract the archive for your platform, then open `relay-desk` or `relay-desk.exe`. Import `client.json` under **VPS profile** and select the Phoenix or Discord executable.
+3. Follow the steps for your platform and test voice, video, and screen sharing with another person. Feature availability also depends on Discord, your account, and your client.
 
 ### Windows
 
-Instala [ProxiFyre 2.7 con su controlador](https://github.com/wiresock/proxifyre/blob/v2.7.0/docs/installer.md). Marca **Iniciar con Windows** si quieres activar el relay al iniciar sesión. Pulsa **Guardar configuración** y acepta la autorización de Windows. Cuando el estado indique **Activo · solo Discord**, abre el cliente. Puedes cerrar Relay Desk y dejar el proceso en segundo plano. Para pausarlo, pulsa **Detener**.
+Install [ProxiFyre 2.7 and its driver](https://github.com/wiresock/proxifyre/blob/v2.7.0/docs/installer.md). Enable **Start with Windows** to start the relay when you sign in. Click **Save settings** and approve the Windows prompt. Once the status reads **Connected · Discord only**, open the client. You can close Relay Desk and leave the relay running in the background. Click **Stop** to pause it.
 
-Si cambia tu dirección IPv4 pública y la VPS filtra por IP, actualiza la ACL del servidor siguiendo la guía de instalación.
+When upgrading from 0.1.0, click **Save settings** in the new build to update the background worker.
+
+If your public IPv4 address changes and the VPS filters access by IP, follow the server setup guide to update its access control list (ACL).
 
 ### Linux
 
-Instala `iproute2`, `nftables`, `slirp4netns`, `sing-box` 1.14.5 y `pkexec`. El sistema también debe proporcionar `/dev/net/tun` y las bibliotecas de escritorio `libxkbcommon` y `libwayland-client`. Cierra la instancia de Discord y pulsa **Abrir Discord aislado**. El lanzador crea una sesión de red separada y ejecuta el cliente con tu usuario habitual. El sistema puede pedir autorización. Abre el cliente desde Relay Desk cada vez que quieras usar la VPS.
+Install `iproute2`, `nftables`, `slirp4netns`, `sing-box` 1.14.5, and `pkexec`. Your system also needs `/dev/net/tun` and the `libxkbcommon` and `libwayland-client` desktop libraries. Quit any running Discord instance and click **Open isolated Discord**. The launcher creates a separate network session and runs the client under your regular desktop account. Your system may ask for authorization. Launch the client from Relay Desk whenever you want to use the VPS.
 
 ### macOS
 
-Para usar el relay, ejecuta Relay Desk y Discord dentro de una VM Linux con red NAT. Discord puede compartir ventanas del invitado. El binario nativo de Relay Desk en macOS ofrece la interfaz y la configuración.
+To use the relay, run Relay Desk and Discord in a Linux VM with NAT networking. Discord can share windows from the guest. The native macOS binary provides the interface and settings.
 
-## Desarrollo y publicación
+## Development and releases
 
-Instala Rust 1.100.1 y el toolchain nativo. En Windows, usa Visual Studio Build Tools con la carga de trabajo C++ de escritorio. En Ubuntu, instala `libxkbcommon-dev`, `libwayland-dev` y `pkg-config`.
+Install Rust 1.100.1 and your platform's native toolchain. On Windows, use Visual Studio Build Tools with the Desktop development with C++ workload. On Ubuntu, install `libxkbcommon-dev`, `libwayland-dev`, and `pkg-config`.
 
 ```sh
 cargo build --release --locked
 node --test tools/phoenix-relay/relay.test.mjs
 ```
 
-GitHub Actions compila las seis variantes en pull requests, ejecuciones manuales y etiquetas de versión. Para publicar, cambia la versión en `Cargo.toml` y `Cargo.lock`, actualiza el [registro de cambios](CHANGELOG.md), crea una etiqueta `vX.Y.Z` y súbela. El workflow verifica que la etiqueta coincida con la versión del código y publica el release después de reunir y verificar las seis descargas.
+GitHub Actions builds all six variants for pull requests, manual runs, and version tags. To publish a release, update the version in `Cargo.toml` and `Cargo.lock`, add an entry to the [changelog](CHANGELOG.md), and push a `vX.Y.Z` tag. The workflow verifies that the tag matches the package version and publishes the release once all six downloads are ready.
 
-Consulta [el aviso de Rune](RUNE-THIRD-PARTY-NOTICES.md) y las licencias incluidas para las dependencias redistribuidas.
+See the [Rune notices](RUNE-THIRD-PARTY-NOTICES.md) and the included licenses for redistributed dependencies.

@@ -1,8 +1,13 @@
-# Registro de cambios
+# Changelog
+
+## 0.1.1
+
+- Use English throughout the desktop interface, command-line tools, diagnostics, and documentation.
+- Display English status messages when upgrading from the 0.1.0 Windows background worker.
 
 ## 0.1.0
 
-- Interfaz de escritorio para importar el perfil de la VPS, elegir el ejecutable y ver el estado del relay.
-- Relay cifrado TCP y UDP para Phoenix o Discord. En Windows incluye servicio en segundo plano e inicio de sesión opcional. En Linux lanza el cliente dentro de un namespace de red.
-- Compilaciones para Windows, Linux y macOS en x86_64 y ARM64. La interfaz de macOS requiere una VM Linux para enrutar el cliente.
-- Herramientas de instalación y diagnóstico del relay en una VPS Linux.
+- Desktop interface to import the VPS profile, select the client executable, and check relay status.
+- Encrypted TCP and UDP relay for Phoenix or Discord. Windows includes a background worker and an option to start at sign-in. Linux launches the client in a network namespace.
+- Builds for Windows, Linux, and macOS on x86_64 and ARM64. Routing on macOS requires the Linux build in a VM.
+- Relay setup and diagnostic tools for a Linux VPS.

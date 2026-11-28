@@ -43,7 +43,7 @@ fn command_ok(command: &mut Command) -> Result<()> {
     let result = command.output()?;
     ensure!(
         result.status.success(),
-        "Falló {}: {}",
+        "{} failed: {}",
         command.get_program().to_string_lossy(),
         String::from_utf8_lossy(&result.stderr).trim()
     );
@@ -75,33 +75,33 @@ pub fn request_launch(path: &Path) -> Result<()> {
     }
     command
         .spawn()
-        .context("Se necesita pkexec para crear la sesión aislada de Discord.")?;
+        .context("Creating an isolated Discord session requires pkexec.")?;
     Ok(())
 }
 
 pub fn launch(path: &Path, desktop_env: &[std::ffi::OsString]) -> Result<()> {
     let uid = env::var("PKEXEC_UID")
         .or_else(|_| env::var("SUDO_UID"))
-        .context("Ejecuta la sesión de Linux con pkexec o sudo desde tu usuario de escritorio.")?;
+        .context("Run the Linux session with pkexec or sudo from your desktop account.")?;
     ensure!(
         uid.parse::<u32>()? != 0,
-        "Discord se ejecuta como usuario de escritorio."
+        "Run Discord as the desktop user."
     );
     let account = Command::new("getent").args(["passwd", &uid]).output()?;
     ensure!(
         account.status.success(),
-        "No se encontró el usuario de escritorio."
+        "Could not find the desktop user."
     );
     let account = String::from_utf8(account.stdout)?;
     let account: Vec<_> = account.trim().split(':').collect();
-    ensure!(account.len() >= 7, "El sistema no devolvió el usuario.");
+    ensure!(account.len() >= 7, "The system returned an incomplete user record.");
     let user = account[0];
     let home = account[5];
     let prefs: Preferences = serde_json::from_slice(&fs::read(path)?)?;
     let settings = Settings::import(&prefs)?;
     ensure!(
         Path::new("/dev/net/tun").exists(),
-        "No se encontró /dev/net/tun."
+        "Could not find /dev/net/tun."
     );
     let name = format!("relay-desk-{}", std::process::id());
     let files = Path::new("/run").join(&name);
@@ -148,7 +148,7 @@ pub fn launch(path: &Path, desktop_env: &[std::ffi::OsString]) -> Result<()> {
     let mut ready = false;
     for _ in 0..35 {
         if s.children[0].try_wait()?.is_some() {
-            bail!("Se detuvo slirp4netns.");
+            bail!("slirp4netns stopped.");
         }
         let route = Command::new("ip")
             .args(["-n", &s.name, "route", "show", "default"])
@@ -159,7 +159,7 @@ pub fn launch(path: &Path, desktop_env: &[std::ffi::OsString]) -> Result<()> {
         }
         thread::sleep(Duration::from_millis(200));
     }
-    ensure!(ready, "La ruta de red aislada no quedó lista.");
+    ensure!(ready, "The isolated network route did not become ready.");
     let mut nft = namespace(&s.name, "nft")
         .args(["-f", "-"])
         .stdin(Stdio::piped())
@@ -167,7 +167,7 @@ pub fn launch(path: &Path, desktop_env: &[std::ffi::OsString]) -> Result<()> {
     write!(
         nft.stdin
             .take()
-            .context("No se pudo configurar nftables.")?,
+            .context("Could not configure nftables.")?,
         "table inet relay_desk {{ chain output {{ type filter hook output priority 0; policy drop;\n+         oifname \"lo\" accept\n oifname \"relaytun0\" accept\n+         oifname \"tap0\" meta skuid 0 ip daddr {} tcp dport {} accept\n+         oifname \"tap0\" meta skuid 0 ip daddr {} udp dport {} accept\n }} }}\n",
         settings.server,
         settings.server_port,
@@ -176,7 +176,7 @@ pub fn launch(path: &Path, desktop_env: &[std::ffi::OsString]) -> Result<()> {
     )?;
     ensure!(
         nft.wait()?.success(),
-        "No se pudo bloquear la salida directa del espacio aislado."
+        "Could not block direct outbound traffic from the network namespace."
     );
     s.children.push(
         namespace(&s.name, "sing-box")
@@ -187,7 +187,7 @@ pub fn launch(path: &Path, desktop_env: &[std::ffi::OsString]) -> Result<()> {
     let mut ready = false;
     for _ in 0..35 {
         if s.children[1].try_wait()?.is_some() {
-            bail!("Se detuvo sing-box.");
+            bail!("sing-box stopped.");
         }
         if Command::new("ip")
             .args(["-n", &s.name, "link", "show", "relaytun0"])
@@ -200,7 +200,7 @@ pub fn launch(path: &Path, desktop_env: &[std::ffi::OsString]) -> Result<()> {
         }
         thread::sleep(Duration::from_millis(200));
     }
-    ensure!(ready, "El relay no quedó listo.");
+    ensure!(ready, "The relay did not become ready.");
     let mut app = namespace(&s.name, "runuser");
     app.args(["-u", user, "--", "env"])
         .arg(format!("HOME={home}"))
@@ -227,7 +227,7 @@ pub fn launch(path: &Path, desktop_env: &[std::ffi::OsString]) -> Result<()> {
             return Ok(());
         }
         if s.children[0].try_wait()?.is_some() || s.children[1].try_wait()?.is_some() {
-            bail!("El relay se detuvo. El espacio aislado sigue bloqueando la salida directa.");
+            bail!("The relay stopped. The network namespace still blocks direct outbound traffic.");
         }
         thread::sleep(Duration::from_millis(750));
     }
