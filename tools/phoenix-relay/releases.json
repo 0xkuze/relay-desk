@@ -1,0 +1,22 @@
+{
+  "shadowsocks": {
+    "repo": "shadowsocks/shadowsocks-rust",
+    "tag": "v1.25.0",
+    "assets": {
+      "win32-x64": ["shadowsocks-v1.25.0.x86_64-pc-windows-msvc.zip", "882151ea5c52941d4a3360ebd12c74c6d6bd1b599596089ef1811b379c705666"],
+      "linux-x64": ["shadowsocks-v1.25.0.x86_64-unknown-linux-musl.tar.xz", "8439bf43c324b0fc273e663d0b1f8926fd8f666cbd1e0fd59b35096f0e778e92"],
+      "linux-arm64": ["shadowsocks-v1.25.0.aarch64-unknown-linux-musl.tar.xz", "2c24915b56a05effdab5898848bacfbcb625bc277b18febafc7a3aa45f87f3b0"],
+      "darwin-x64": ["shadowsocks-v1.25.0.x86_64-apple-darwin.tar.xz", "f4d7e8d9e3fe905c5c4a28e05593f2bcbd247e1618454c7996b81d951556282a"],
+      "darwin-arm64": ["shadowsocks-v1.25.0.aarch64-apple-darwin.tar.xz", "58e0caf0cc9266c4ea226f38aa20fb28c1be12efc87a73cf5903197867555208"]
+    }
+  },
+  "sing-box": {
+    "repo": "SagerNet/sing-box",
+    "tag": "v1.14.5",
+    "assets": {
+      "win32-x64": ["sing-box-1.14.5-windows-amd64.zip", "b935f7b38bffcc1f600165e79e5d0c2d58b547942ac1b6cf61a27b5447c089e7"],
+      "linux-x64": ["sing-box-1.14.5-linux-amd64.tar.gz", "ca57e405be6b7dc79a0efa91823a0cc4d81138cbe4a9aacbfd749c65e6fca3b2"],
+      "linux-arm64": ["sing-box-1.14.5-linux-arm64.tar.gz", "1bd0560b1afd4695fb29a28f86131f8426f6cd3ac5f6e844cafae0ab6f493023"]
+    }
+  }
+}

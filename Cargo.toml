@@ -1,0 +1,40 @@
+[package]
+name = "relay-desk"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+directories = "6"
+rune = { git = "https://github.com/anomalyco/rune", rev = "1933367577970c47d3eb3b4263c44179c9ad7fc3", features = ["native-file-dialog"] }
+
+[features]
+preview = ["rune/tooling"]
+
+[target.'cfg(windows)'.dependencies]
+shadowsocks-service = { version = "=1.25.0", default-features = false, features = ["local", "aead-cipher-2022"] }
+sha2 = "0.11"
+tokio = { version = "1", features = ["rt", "time", "net", "signal"] }
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock",
+  "Win32_System_Services", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+strip = "debuginfo"
+panic = "abort"
+
+# Downstream builds need the same upstream patches as Rune's workspace.
+[patch.crates-io]
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "1933367577970c47d3eb3b4263c44179c9ad7fc3" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "1933367577970c47d3eb3b4263c44179c9ad7fc3" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "1933367577970c47d3eb3b4263c44179c9ad7fc3" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "1933367577970c47d3eb3b4263c44179c9ad7fc3" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "1933367577970c47d3eb3b4263c44179c9ad7fc3" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "1933367577970c47d3eb3b4263c44179c9ad7fc3" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "1933367577970c47d3eb3b4263c44179c9ad7fc3" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "1933367577970c47d3eb3b4263c44179c9ad7fc3" }

@@ -1,0 +1,62 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod config;
+#[cfg(target_os = "linux")]
+mod linux;
+mod ui;
+#[cfg(windows)]
+mod windows;
+
+use anyhow::{Context, Result};
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
+
+fn run(args: &[OsString]) -> Result<()> {
+    let action = args.first().and_then(|s| s.to_str()).unwrap_or_default();
+    let arg_path = || {
+        args.get(1)
+            .map(Path::new)
+            .context("Falta el archivo de configuración.")
+    };
+    match action {
+        #[cfg(windows)]
+        "--worker" => windows::worker(),
+        #[cfg(windows)]
+        "--socks-only" => windows::serve_socks(&windows::profile(arg_path()?)?.socks_json()),
+        #[cfg(windows)]
+        "--setup" => windows::setup(arg_path()?),
+        #[cfg(windows)]
+        "--start" => windows::control(true),
+        #[cfg(windows)]
+        "--stop" => windows::control(false),
+        #[cfg(windows)]
+        "--prepare" => {
+            let prefs = config::Preferences {
+                profile: arg_path()?.to_owned(),
+                discord: PathBuf::from(args.get(2).context("Falta el ejecutable de Discord.")?),
+                start_on_login: args.get(3).is_some_and(|x| x == "--autostart"),
+            };
+            config::Settings::import(&prefs)?;
+            let path = config::save_preferences(&prefs)?;
+            windows::elevate("--setup", Some(&path))
+        }
+        #[cfg(target_os = "linux")]
+        "--linux-launch" => linux::launch(arg_path()?, &args[2..]),
+        _ => {
+            ui::show();
+            Ok(())
+        }
+    }
+}
+
+fn main() {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Err(error) = run(&args) {
+        eprintln!("{error:#}");
+        #[cfg(windows)]
+        windows::report_error(&error);
+        std::process::exit(1);
+    }
+}

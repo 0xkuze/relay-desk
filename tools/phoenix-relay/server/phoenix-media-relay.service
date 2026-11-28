@@ -1,0 +1,25 @@
+[Unit]
+Description=Private TCP and UDP Shadowsocks relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/opt/phoenix-media-relay/ssserver -c %d/server.json --acl %d/clients.acl
+LoadCredential=server.json:/etc/phoenix-media-relay/server.json
+LoadCredential=clients.acl:/etc/phoenix-media-relay/clients.acl
+Restart=on-failure
+RestartSec=3
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

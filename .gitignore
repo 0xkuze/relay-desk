@@ -1,0 +1,7 @@
+/target/
+/dist/
+/private/
+.env
+.env.*
+*.private.json
+*.png

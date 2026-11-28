@@ -1,0 +1,121 @@
+name: Desktop builds and releases
+
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+env:
+  RUST_VERSION: '1.100.1'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - runner: macos-15
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      BUILD_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev pkg-config
+
+      - name: Build the native binary
+        shell: pwsh
+        run: |
+          $toolchain = "$env:RUST_VERSION-$env:BUILD_TARGET"
+          rustup toolchain install $toolchain --profile minimal
+          cargo "+$toolchain" build --release --locked --target $env:BUILD_TARGET
+
+      - name: Package the binary
+        shell: pwsh
+        run: ./scripts/package.ps1 -Target $env:BUILD_TARGET
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: relay-desk-${{ matrix.target }}
+          path: dist/relay-desk-*
+          if-no-files-found: error
+
+  publish:
+    name: Publish the release
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: relay-desk-release-${{ github.ref }}
+    steps:
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          pattern: relay-desk-*
+          merge-multiple: true
+          path: dist
+
+      - name: Verify, upload, and publish all downloads
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo 'Use a stable tag such as v1.2.3.' >&2
+            exit 1
+          fi
+          cd dist
+          version="${TAG#v}"
+          archives=(
+            "relay-desk-$version-x86_64-pc-windows-msvc.zip"
+            "relay-desk-$version-aarch64-pc-windows-msvc.zip"
+            "relay-desk-$version-x86_64-unknown-linux-gnu.tar.gz"
+            "relay-desk-$version-aarch64-unknown-linux-gnu.tar.gz"
+            "relay-desk-$version-x86_64-apple-darwin.tar.gz"
+            "relay-desk-$version-aarch64-apple-darwin.tar.gz"
+          )
+          for archive in "${archives[@]}"; do
+            test -s "$archive"
+          done
+          sha256sum "${archives[@]}" > SHA256SUMS.txt
+
+          if draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft'); then
+            if [[ "$draft" != true ]]; then
+              echo "Release $TAG is already published."
+              exit 0
+            fi
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --verify-tag --draft --generate-notes --title "Relay Desk $TAG"
+          fi
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --clobber "${archives[@]}" SHA256SUMS.txt
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
