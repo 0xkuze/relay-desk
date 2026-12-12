@@ -213,7 +213,7 @@ pub fn plans(token: &str) -> Result<Vec<Plan>> {
         .collect())
 }
 
-fn random_port() -> Result<u16> {
+pub fn random_port() -> Result<u16> {
     let mut bytes = [0u8; 2];
     getrandom::fill(&mut bytes).map_err(|error| anyhow::anyhow!("Could not generate a port: {error}"))?;
     Ok(20000 + u16::from_le_bytes(bytes) % 40000)
