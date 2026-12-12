@@ -31,6 +31,8 @@ fn run(args: &[OsString]) -> Result<()> {
         "--do-options" => cli::do_options(),
         "--do-create" => cli::do_create(args),
         "--do-remove-all" => cli::do_remove_all(),
+        "--new-relay-command" => cli::new_relay_command(),
+        "--link" => cli::link(args),
         #[cfg(windows)]
         "--worker" => windows::worker(),
         #[cfg(windows)]
