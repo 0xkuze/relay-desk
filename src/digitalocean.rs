@@ -95,7 +95,20 @@ fn open_browser(url: &str) -> Result<()> {
 
 /// Reads the `code` from the browser's redirect and answers with a page the user can close.
 fn receive_code(listener: &TcpListener, state: &str) -> Result<String> {
-    let (mut stream, _) = listener.accept()?;
+    // A user who closes the browser tab must not leave the sign-in waiting forever.
+    listener.set_nonblocking(true)?;
+    let deadline = Instant::now() + Duration::from_secs(300);
+    let mut stream = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                ensure!(Instant::now() < deadline, "DigitalOcean sign-in timed out. Try again.");
+                thread::sleep(Duration::from_millis(200));
+            }
+            Err(error) => return Err(error.into()),
+        }
+    };
+    stream.set_nonblocking(false)?;
     let mut request_line = String::new();
     BufReader::new(&stream).read_line(&mut request_line)?;
     let query = request_line
@@ -315,6 +328,29 @@ mod tests {
             {"type": "public", "ip_address": "159.203.10.20"},
         ]}});
         assert_eq!(public_ipv4(&droplet), Some(Ipv4Addr::new(159, 203, 10, 20)));
+    }
+
+    fn redirect(query: &str) -> Result<String> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let request = format!("GET /callback?{query} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        let browser = thread::spawn(move || {
+            let mut stream = TcpStream::connect(address).unwrap();
+            stream.write_all(request.as_bytes()).unwrap();
+            let mut page = String::new();
+            std::io::Read::read_to_string(&mut stream, &mut page).unwrap();
+            page
+        });
+        let code = receive_code(&listener, "s1");
+        assert!(browser.join().unwrap().starts_with("HTTP/1.1 200 OK"));
+        code
+    }
+
+    #[test]
+    fn sign_in_callback_accepts_only_the_matching_state() {
+        assert_eq!(redirect("code=abc&state=s1").unwrap(), "abc");
+        assert!(redirect("code=abc&state=forged").is_err());
+        assert!(redirect("error=access_denied&state=s1").is_err());
     }
 
     #[test]
