@@ -8,10 +8,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-$root = Split-Path -Parent $PSScriptRoot
-$releases = Get-Content -Raw -LiteralPath (Join-Path $root 'tools/phoenix-relay/releases.json') | ConvertFrom-Json
-$tag = $releases.shadowsocks.tag
-$asset, $assetSha256 = $releases.shadowsocks.assets.'win32-x64'
+# The same shadowsocks-rust release that server/install.sh pins.
+$tag = 'v1.25.0'
+$asset = 'shadowsocks-v1.25.0.x86_64-pc-windows-msvc.zip'
+$assetSha256 = '882151ea5c52941d4a3360ebd12c74c6d6bd1b599596089ef1811b379c705666'
 
 New-Item -ItemType Directory -Path $WorkDirectory -Force | Out-Null
 $app = Join-Path $WorkDirectory 'app'
