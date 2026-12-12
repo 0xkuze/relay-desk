@@ -208,18 +208,13 @@ impl Settings {
     }
 
     #[cfg(target_os = "linux")]
-    pub fn linux_json(&self) -> Vec<u8> {
-        serde_json::to_vec(&serde_json::json!({
-            "log":{"level":"warn"},
-            "dns":{"servers":[{"type":"https","tag":"resolver","server":"1.1.1.1","detour":"relay"}],
-                   "final":"resolver","strategy":"ipv4_only"},
-            "inbounds":[{"type":"tun","tag":"discord","address":["198.18.74.1/30"],"mtu":1350,
-              "auto_route":true,"strict_route":true,"dns_mode":"disabled","interface_name":"relaytun0",
-              "route_exclude_address":[format!("{}/32", self.server)]}],
-            "outbounds":[{"type":"shadowsocks","tag":"relay","server":self.server,"server_port":self.server_port,
-              "method":METHOD,"password":self.password}],
-            "route":{"default_interface":"tap0","rules":[{"action":"hijack-dns","port":53}],"final":"relay"}
-        })).expect("network configuration can be serialized")
+    pub fn redir_json(&self) -> String {
+        serde_json::json!({
+            "server": self.server, "server_port": self.server_port, "password": self.password,
+            "method": METHOD, "mode": "tcp_and_udp", "no_delay": true,
+            "locals": [{"protocol":"redir","local_address":"127.0.0.1","local_port":self.local_port,
+                "mode":"tcp_and_udp","tcp_redir":"tproxy","udp_redir":"tproxy"}]
+        }).to_string()
     }
 }
 
