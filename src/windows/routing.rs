@@ -44,6 +44,25 @@ pub fn parse(packet: &[u8]) -> Option<Endpoints> {
     })
 }
 
+/// What the capture does with an outbound packet.
+#[derive(Debug, PartialEq)]
+pub enum Verdict {
+    Pass,
+    Relay,
+    Drop,
+}
+
+/// Other apps' packets pass and Discord's go to the relay. While the owner is unknown the packet
+/// is dropped, never passed: TCP resends a SYN about a second later, when the owner is known,
+/// and a dropped datagram is ordinary UDP loss.
+pub fn verdict(is_discord: Option<bool>) -> Verdict {
+    match is_discord {
+        Some(false) => Verdict::Pass,
+        Some(true) => Verdict::Relay,
+        None => Verdict::Drop,
+    }
+}
+
 /// A SYN without ACK opens a new TCP connection.
 pub fn is_connection_start(packet: &[u8], endpoints: &Endpoints) -> bool {
     endpoints.protocol == TCP && packet[endpoints.transport_offset + 13] & 0x12 == 0x02
@@ -180,6 +199,13 @@ mod tests {
         );
         assert_eq!(udp_payload(&packet, &endpoints), b"voice");
         assert!(udp_packet(endpoints.source, endpoints.destination, &[0; 65508]).is_none());
+    }
+
+    #[test]
+    fn packets_with_an_unknown_owner_are_dropped_not_passed() {
+        assert_eq!(verdict(Some(false)), Verdict::Pass);
+        assert_eq!(verdict(Some(true)), Verdict::Relay);
+        assert_eq!(verdict(None), Verdict::Drop);
     }
 
     #[test]

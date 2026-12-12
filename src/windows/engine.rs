@@ -9,7 +9,7 @@
 
 use super::{
     divert::{self, Address, Handle},
-    routing::{self, Endpoints},
+    routing::{self, Endpoints, Verdict},
     write_status,
 };
 use crate::{CONNECTED_STATUS, config::Settings};
@@ -25,7 +25,9 @@ use shadowsocks_service::shadowsocks::{
 use std::{
     collections::HashMap,
     convert::Infallible,
-    env, io,
+    env,
+    ffi::c_void,
+    io,
     mem::{offset_of, size_of},
     net::{Ipv4Addr, SocketAddr, SocketAddrV4},
     ptr,
@@ -41,10 +43,12 @@ use tokio::{
 use windows_sys::Win32::{
     Foundation::CloseHandle,
     NetworkManagement::IpHelper::{
-        GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID,
-        MIB_UDPROW_OWNER_PID, MIB_UDPTABLE_OWNER_PID, TCP_TABLE_OWNER_PID_ALL, UDP_TABLE_OWNER_PID,
+        GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCP6TABLE_OWNER_PID,
+        MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID, MIB_UDP6ROW_OWNER_PID,
+        MIB_UDP6TABLE_OWNER_PID, MIB_UDPROW_OWNER_PID, MIB_UDPTABLE_OWNER_PID,
+        TCP_TABLE_OWNER_PID_ALL, UDP_TABLE_OWNER_PID,
     },
-    Networking::WinSock::AF_INET,
+    Networking::WinSock::{AF_INET, AF_INET6},
     System::Threading::{
         OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
     },
@@ -204,9 +208,26 @@ impl Engine {
                 continue;
             }
             let is_connection_start = routing::is_connection_start(packet, &endpoints);
-            if !self.is_discord_port(&endpoints, is_connection_start)? {
-                self.pass(packet, &address);
-                continue;
+            let owner = self.is_discord_port(
+                endpoints.protocol,
+                endpoints.source.port(),
+                is_connection_start,
+            )?;
+            match routing::verdict(owner) {
+                Verdict::Pass => {
+                    self.pass(packet, &address);
+                    continue;
+                }
+                Verdict::Drop => {
+                    if is_connection_start {
+                        eprintln!(
+                            "Dropped a new TCP connection from {} until its owner is known",
+                            endpoints.source
+                        );
+                    }
+                    continue;
+                }
+                Verdict::Relay => {}
             }
             let flow = Flow {
                 local: endpoints.source,
@@ -269,8 +290,15 @@ impl Engine {
         self.inject(packet, &mut Address::inbound(flow.interface));
     }
 
-    fn is_discord_port(&self, endpoints: &Endpoints, is_connection_start: bool) -> Result<bool> {
-        let key = (endpoints.protocol, endpoints.source.port());
+    /// Whether the socket on a local port belongs to Discord, or `None` while nobody can tell yet.
+    /// An unknown owner is not remembered, so the next packet asks again.
+    fn is_discord_port(
+        &self,
+        protocol: u8,
+        port: u16,
+        is_connection_start: bool,
+    ) -> Result<Option<bool>> {
+        let key = (protocol, port);
         let mut owners = lock(&self.owners);
         if is_connection_start {
             // Windows reports the connect before the SYN leaves, but the socket monitor may not
@@ -284,22 +312,16 @@ impl Engine {
                 .0;
         }
         if let Some(&known) = owners.get(&key) {
-            return Ok(known);
+            return Ok(Some(known));
         }
         drop(owners);
         // Sockets opened before the engine started have no event, so ask Windows for the owner.
-        let Some(process) = owning_process(key.0, key.1)? else {
-            if is_connection_start {
-                eprintln!(
-                    "No owner found for the new TCP connection from {}",
-                    endpoints.source
-                );
-            }
-            return Ok(false);
+        let Some(process) = owning_process(protocol, port)? else {
+            return Ok(None);
         };
         let is_discord = self.is_discord_process(process);
         lock(&self.owners).insert(key, is_discord);
-        Ok(is_discord)
+        Ok(Some(is_discord))
     }
 
     fn is_discord_process(&self, process: u32) -> bool {
@@ -481,38 +503,64 @@ fn process_image(process: u32) -> Option<String> {
     (queried != 0).then(|| String::from_utf16_lossy(&buffer[..len as usize]))
 }
 
-/// The process that owns an IPv4 socket on the local port, if one still does.
+/// The process that owns a socket on the local port, if one still does.
 fn owning_process(protocol: u8, port: u16) -> Result<Option<u32>> {
-    let matches =
-        |row_port: u32, process: u32| u16::from_be(row_port as u16) == port && process != 0;
-    if protocol == routing::TCP {
-        let rows = rows::<MIB_TCPROW_OWNER_PID>(
-            offset_of!(MIB_TCPTABLE_OWNER_PID, table),
-            |buffer, size| unsafe {
-                GetExtendedTcpTable(buffer, size, 0, AF_INET as u32, TCP_TABLE_OWNER_PID_ALL, 0)
-            },
-        )?;
-        return Ok(rows
-            .iter()
-            .find(|row| matches(row.dwLocalPort, row.dwOwningPid))
-            .map(|row| row.dwOwningPid));
-    }
-    let rows = rows::<MIB_UDPROW_OWNER_PID>(
-        offset_of!(MIB_UDPTABLE_OWNER_PID, table),
-        |buffer, size| unsafe {
-            GetExtendedUdpTable(buffer, size, 0, AF_INET as u32, UDP_TABLE_OWNER_PID, 0)
-        },
-    )?;
-    Ok(rows
-        .iter()
-        .find(|row| matches(row.dwLocalPort, row.dwOwningPid))
-        .map(|row| row.dwOwningPid))
+    let sockets = if protocol == routing::TCP {
+        tcp_sockets()?
+    } else {
+        udp_sockets()?
+    };
+    Ok(sockets
+        .into_iter()
+        .find(|&(row_port, process)| u16::from_be(row_port as u16) == port && process != 0)
+        .map(|(_, process)| process))
 }
 
-fn rows<T: Copy>(
-    offset: usize,
-    fetch: impl Fn(*mut std::ffi::c_void, &mut u32) -> u32,
-) -> Result<Vec<T>> {
+/// The local port and owning process of every TCP socket. Dual-stack sockets are listed with IPv6.
+fn tcp_sockets() -> Result<Vec<(u32, u32)>> {
+    let table = |family| {
+        move |buffer: *mut c_void, size: &mut u32| unsafe {
+            GetExtendedTcpTable(buffer, size, 0, family, TCP_TABLE_OWNER_PID_ALL, 0)
+        }
+    };
+    let ipv4 = rows::<MIB_TCPROW_OWNER_PID>(
+        offset_of!(MIB_TCPTABLE_OWNER_PID, table),
+        table(AF_INET as u32),
+    )?;
+    let ipv6 = rows::<MIB_TCP6ROW_OWNER_PID>(
+        offset_of!(MIB_TCP6TABLE_OWNER_PID, table),
+        table(AF_INET6 as u32),
+    )?;
+    Ok(ipv4
+        .iter()
+        .map(|row| (row.dwLocalPort, row.dwOwningPid))
+        .chain(ipv6.iter().map(|row| (row.dwLocalPort, row.dwOwningPid)))
+        .collect())
+}
+
+/// The local port and owning process of every UDP socket. Dual-stack sockets are listed with IPv6.
+fn udp_sockets() -> Result<Vec<(u32, u32)>> {
+    let table = |family| {
+        move |buffer: *mut c_void, size: &mut u32| unsafe {
+            GetExtendedUdpTable(buffer, size, 0, family, UDP_TABLE_OWNER_PID, 0)
+        }
+    };
+    let ipv4 = rows::<MIB_UDPROW_OWNER_PID>(
+        offset_of!(MIB_UDPTABLE_OWNER_PID, table),
+        table(AF_INET as u32),
+    )?;
+    let ipv6 = rows::<MIB_UDP6ROW_OWNER_PID>(
+        offset_of!(MIB_UDP6TABLE_OWNER_PID, table),
+        table(AF_INET6 as u32),
+    )?;
+    Ok(ipv4
+        .iter()
+        .map(|row| (row.dwLocalPort, row.dwOwningPid))
+        .chain(ipv6.iter().map(|row| (row.dwLocalPort, row.dwOwningPid)))
+        .collect())
+}
+
+fn rows<T: Copy>(offset: usize, fetch: impl Fn(*mut c_void, &mut u32) -> u32) -> Result<Vec<T>> {
     let mut bytes = 0;
     fetch(ptr::null_mut(), &mut bytes);
     for _ in 0..3 {
