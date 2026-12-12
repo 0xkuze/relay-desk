@@ -4,34 +4,75 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 
 const METHOD: &str = "2022-blake3-aes-256-gcm";
 
-#[derive(Deserialize)]
-struct Import {
-    server: Ipv4Addr,
-    server_port: u16,
-    password: String,
-    method: String,
-    mode: String,
-    locals: Vec<ImportLocal>,
+// shortcut: fixed loopback SOCKS port for the Windows worker, until the WinDivert engine replaces it.
+const LOCAL_SOCKS_PORT: u16 = 19052;
+
+/// Server address and key, as carried by a SIP002 `ss://` link.
+#[derive(Debug, PartialEq)]
+pub struct Server {
+    pub host: Ipv4Addr,
+    pub port: u16,
+    pub password: String,
 }
 
-#[derive(Deserialize)]
-struct ImportLocal {
-    protocol: String,
-    local_address: Ipv4Addr,
-    local_port: u16,
-    mode: String,
+impl Server {
+    pub fn link(&self) -> String {
+        let password: String = self
+            .password
+            .chars()
+            .map(|ch| match ch {
+                '+' => "%2B".to_owned(),
+                '/' => "%2F".to_owned(),
+                '=' => "%3D".to_owned(),
+                other => other.to_string(),
+            })
+            .collect();
+        format!("ss://{METHOD}:{password}@{}:{}#Relay%20Desk", self.host, self.port)
+    }
+
+    pub fn parse(link: &str) -> Result<Self> {
+        let invalid = "Paste the full ss:// link of your relay.";
+        let rest = link.trim().strip_prefix("ss://").context(invalid)?;
+        let rest = rest.split('#').next().unwrap_or_default();
+        let (user, address) = rest.rsplit_once('@').context(invalid)?;
+        let (method, password) = user.split_once(':').context(invalid)?;
+        ensure!(method == METHOD, "The link must use {METHOD}.");
+        let password = password
+            .replace("%2B", "+")
+            .replace("%2F", "/")
+            .replace("%3D", "=");
+        let (host, port) = address.trim_end_matches('/').rsplit_once(':').context(invalid)?;
+        let server = Self {
+            host: host.parse().context("The link must contain an IPv4 address.")?,
+            port: port.parse().context(invalid)?,
+            password,
+        };
+        ensure!(
+            STANDARD
+                .decode(server.password.as_bytes())
+                .is_ok_and(|key| key.len() == 32),
+            "The link requires a Base64-encoded 32-byte key."
+        );
+        Ok(server)
+    }
+}
+
+pub fn new_password() -> Result<String> {
+    let mut key = [0u8; 32];
+    getrandom::fill(&mut key).map_err(|error| anyhow::anyhow!("Could not generate a key: {error}"))?;
+    Ok(STANDARD.encode(key))
 }
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct Preferences {
-    pub profile: PathBuf,
+    pub link: String,
     pub discord: PathBuf,
     pub start_on_login: bool,
 }
@@ -64,7 +105,12 @@ pub fn save_preferences(prefs: &Preferences) -> Result<PathBuf> {
     let dir = app_dir()?;
     fs::create_dir_all(&dir)?;
     let path = dir.join("preferences.json");
-    fs::write(&path, serde_json::to_vec_pretty(prefs)?)?;
+    // The link carries the relay key, so keep the file private to the user.
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    std::io::Write::write_all(&mut options.open(&path)?, &serde_json::to_vec_pretty(prefs)?)?;
     Ok(path)
 }
 
@@ -109,26 +155,12 @@ pub fn canonical_discord(path: &Path) -> Result<PathBuf> {
 
 impl Settings {
     pub fn import(prefs: &Preferences) -> Result<Self> {
-        let imported: Import = serde_json::from_slice(
-            &fs::read(&prefs.profile).context("Could not open the VPS profile.")?,
-        )
-        .context("The file is not a valid profile.")?;
-        let [local] = imported.locals.as_slice() else {
-            bail!("The profile must have exactly one SOCKS listener.");
-        };
-        ensure!(
-            imported.method == METHOD
-                && imported.mode == "tcp_and_udp"
-                && local.protocol == "socks"
-                && local.local_address == Ipv4Addr::LOCALHOST
-                && local.mode == "tcp_and_udp",
-            "Use a TCP and UDP Shadowsocks profile on 127.0.0.1."
-        );
+        let server = Server::parse(&prefs.link)?;
         let settings = Self {
-            server: imported.server,
-            server_port: imported.server_port,
-            password: imported.password,
-            local_port: local.local_port,
+            server: server.host,
+            server_port: server.port,
+            password: server.password,
+            local_port: LOCAL_SOCKS_PORT,
             discord: canonical_discord(&prefs.discord)?,
             start_on_login: prefs.start_on_login,
         };
@@ -188,5 +220,42 @@ impl Settings {
               "method":METHOD,"password":self.password}],
             "route":{"default_interface":"tap0","rules":[{"action":"hijack-dns","port":53}],"final":"relay"}
         })).expect("network configuration can be serialized")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn link_round_trips_a_key_with_url_reserved_characters() {
+        let server = Server {
+            host: Ipv4Addr::new(203, 0, 113, 7),
+            port: 18388,
+            password: STANDARD.encode([0xfbu8; 32]),
+        };
+        let link = server.link();
+        assert!(!link[5..].contains('+') && !link[5..].contains('/'));
+        assert_eq!(Server::parse(&link).unwrap(), server);
+    }
+
+    #[test]
+    fn link_rejects_other_ciphers_and_short_keys() {
+        let short = "ss://2022-blake3-aes-256-gcm:c2hvcnQ%3D@203.0.113.7:18388";
+        assert!(Server::parse(short).is_err());
+        let valid = Server {
+            host: Ipv4Addr::new(203, 0, 113, 7),
+            port: 18388,
+            password: STANDARD.encode([7u8; 32]),
+        }
+        .link();
+        assert!(Server::parse(&valid.replace(METHOD, "aes-128-gcm")).is_err());
+    }
+
+    #[test]
+    fn new_passwords_are_distinct_32_byte_keys() {
+        let (a, b) = (new_password().unwrap(), new_password().unwrap());
+        assert_ne!(a, b);
+        assert_eq!(STANDARD.decode(a).unwrap().len(), 32);
     }
 }

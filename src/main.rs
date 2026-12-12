@@ -1,6 +1,9 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod cli;
 mod config;
+mod digitalocean;
+mod doctor;
 #[cfg(target_os = "linux")]
 mod linux;
 mod ui;
@@ -23,6 +26,11 @@ fn run(args: &[OsString]) -> Result<()> {
             .context("The configuration file is required.")
     };
     match action {
+        "--doctor" => cli::doctor(args),
+        "--do-sign-in" => cli::do_sign_in(),
+        "--do-options" => cli::do_options(),
+        "--do-create" => cli::do_create(args),
+        "--do-remove-all" => cli::do_remove_all(),
         #[cfg(windows)]
         "--worker" => windows::worker(),
         #[cfg(windows)]
@@ -36,7 +44,11 @@ fn run(args: &[OsString]) -> Result<()> {
         #[cfg(windows)]
         "--prepare" => {
             let prefs = config::Preferences {
-                profile: arg_path()?.to_owned(),
+                link: args
+                    .get(1)
+                    .and_then(|link| link.to_str())
+                    .context("The relay link is required.")?
+                    .to_owned(),
                 discord: PathBuf::from(
                     args.get(2).context("The Discord executable is required.")?,
                 ),

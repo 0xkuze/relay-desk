@@ -1,0 +1,64 @@
+//! Headless commands that print JSON lines. The macOS app and the diagnostics use them.
+
+use crate::{config::Server, digitalocean, doctor};
+use anyhow::{Context, Result};
+use serde_json::json;
+use std::ffi::OsString;
+
+fn arg(args: &[OsString], index: usize, name: &str) -> Result<String> {
+    args.get(index)
+        .and_then(|value| value.to_str())
+        .map(str::to_owned)
+        .with_context(|| format!("The {name} is required."))
+}
+
+/// A token from the environment lets the macOS app and tests skip the browser after the first sign-in.
+fn token() -> Result<String> {
+    match std::env::var("DIGITALOCEAN_TOKEN") {
+        Ok(token) => Ok(token),
+        Err(_) => digitalocean::sign_in(),
+    }
+}
+
+pub fn doctor(args: &[OsString]) -> Result<()> {
+    let report = doctor::check(&Server::parse(&arg(args, 1, "link")?)?)?;
+    println!(
+        "{}",
+        json!({"egress_ip": report.egress_ip, "tcp_ms": report.tcp_ms, "udp_ms": report.udp_ms})
+    );
+    Ok(())
+}
+
+pub fn do_sign_in() -> Result<()> {
+    println!("{}", json!({"token": digitalocean::sign_in()?}));
+    Ok(())
+}
+
+pub fn do_options() -> Result<()> {
+    let token = token()?;
+    let regions: Vec<_> = digitalocean::regions(&token)?
+        .into_iter()
+        .map(|region| json!({"slug": region.slug, "name": region.name, "latency_ms": region.latency_ms}))
+        .collect();
+    let plans: Vec<_> = digitalocean::plans(&token)?
+        .into_iter()
+        .map(|plan| json!({"slug": plan.slug, "price_monthly": plan.price_monthly, "transfer_tb": plan.transfer_tb}))
+        .collect();
+    println!("{}", json!({"regions": regions, "plans": plans}));
+    Ok(())
+}
+
+pub fn do_create(args: &[OsString]) -> Result<()> {
+    let token = token()?;
+    let server = digitalocean::create(&token, &arg(args, 1, "region")?, &arg(args, 2, "plan")?, &mut |step| {
+        println!("{}", json!({"progress": step}));
+    })?;
+    println!("{}", json!({"link": server.link()}));
+    Ok(())
+}
+
+pub fn do_remove_all() -> Result<()> {
+    digitalocean::remove_all(&token()?)?;
+    println!("{}", json!({"removed": true}));
+    Ok(())
+}

@@ -3,12 +3,12 @@ use crate::CONNECTED_STATUS;
 use anyhow::Result;
 use rune::tok::type_;
 use rune::{
-    AppSpec, Color, Cx, El, FileDialogOptions, TextEdit, Tx, col, el, row, text, text_input,
+    AppSpec, Color, Cx, El, TextEdit, col, el, row, text, text_input,
 };
 use std::path::PathBuf;
 
 struct State {
-    profile: TextEdit,
+    link: TextEdit,
     discord: TextEdit,
     autostart: bool,
     status: String,
@@ -41,7 +41,7 @@ impl State {
             prefs.discord
         };
         Self {
-            profile: TextEdit::new(prefs.profile.to_string_lossy()),
+            link: TextEdit::new(prefs.link),
             discord: TextEdit::new(discord.to_string_lossy()),
             autostart: prefs.start_on_login,
             status: status(),
@@ -52,7 +52,7 @@ impl State {
     fn apply(&mut self) {
         let result = (|| -> Result<()> {
             let prefs = Preferences {
-                profile: PathBuf::from(self.profile.text.trim()),
+                link: self.link.text.trim().to_owned(),
                 discord: PathBuf::from(self.discord.text.trim()),
                 start_on_login: self.autostart,
             };
@@ -199,44 +199,13 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 .w_full()
                 .gap(6.0)
                 .child(
-                    text("VPS profile")
+                    text("Relay link")
                         .font(type_::LABEL)
                         .color(label_color),
                 )
                 .child(
-                    row()
-                        .w_full()
-                        .gap(8.0)
-                        .align_y(rune::Align::Center)
-                        .child(
-                            field(
-                                &s.profile,
-                                "VPS profile",
-                                "Path to client.json",
-                                "profile",
-                            )
-                            .grow(1.0)
-                            .shrink()
-                            .on_edit(|s: &mut State| &mut s.profile),
-                        )
-                        .child(button("Browse", "pick-profile", false).on_press_tx(
-                            |_: &mut State, tx: &mut Tx| {
-                                tx.open_file(
-                                    FileDialogOptions {
-                                        title: "Select your VPS profile".into(),
-                                        ..FileDialogOptions::default()
-                                    }
-                                    .filter("JSON profile", &["json"]),
-                                    |s: &mut State, answer, _| match answer {
-                                        Ok(Some(path)) => {
-                                            s.profile.replace_text(path.to_string_lossy())
-                                        }
-                                        Ok(None) => {}
-                                        Err(error) => s.feedback = error.to_string(),
-                                    },
-                                );
-                            },
-                        )),
+                    field(&s.link, "Relay link", "ss://...", "link")
+                        .on_edit(|s: &mut State| &mut s.link),
                 ),
         )
         .child(
@@ -328,7 +297,7 @@ pub fn show() {
         scenes: &[("connected", |s: &mut State| {
             s.status = CONNECTED_STATUS.into();
             s.autostart = true;
-            s.profile.replace_text("C:\\Relay\\client.json");
+            s.link.replace_text("ss://2022-blake3-aes-256-gcm:...@203.0.113.7:24567");
             s.discord.replace_text("C:\\Apps\\Discord.exe");
         })],
         ..AppSpec::new("Relay Desk", (500.0, 575.0), State::load, view)
