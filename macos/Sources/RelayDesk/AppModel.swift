@@ -1,0 +1,232 @@
+import AppKit
+import Foundation
+import Observation
+import ServiceManagement
+
+enum WizardStep {
+    case choose, doSignIn, doPlan, doCreating, otherVPS, pasteLink, verifying, connected
+}
+
+enum Provider: String {
+    case digitalOcean, otherVPS, link
+}
+
+struct DoctorReport {
+    var egressIP: String
+    var tcpMs: Int
+    var udpMs: Int
+}
+
+@MainActor @Observable
+final class AppModel {
+    var link: String? = Keychain.readLink()
+    var step = WizardStep.choose
+    var isBusy = false
+    var errorMessage: String?
+
+    // DigitalOcean path. The token stays in memory only; DigitalOcean expires it after an hour.
+    private var token: String?
+    private var tokenIssuedAt = Date.distantPast
+    var regions: [Region] = []
+    var plans: [Plan] = []
+    var regionSlug: String?
+    var planSlug = "s-1vcpu-512mb-10gb"
+    var progressSteps: [String] = []
+
+    // Another VPS path.
+    var relayCommand: HelperLine?
+    var vpsAddress = ""
+
+    var pastedLink = ""
+    var report: DoctorReport?
+
+    // Settings window.
+    var isShowingDiagnostics = DebugLaunch.screen == "diagnostics"
+    var isConfirmingRemoval = false
+    var diagnosticsFailure: String?
+
+    var provider: Provider? {
+        get { UserDefaults.standard.string(forKey: "provider").flatMap(Provider.init) }
+        set { UserDefaults.standard.set(newValue?.rawValue, forKey: "provider") }
+    }
+
+    var serverName: String {
+        get { UserDefaults.standard.string(forKey: "serverName") ?? "Your VPS" }
+        set { UserDefaults.standard.set(newValue, forKey: "serverName") }
+    }
+
+    var host: String? {
+        guard let link, let address = link.split(separator: "@").last?.split(separator: "#").first else { return nil }
+        return address.split(separator: ":").first.map(String.init)
+    }
+
+    var selectedPlan: Plan? { plans.first { $0.slug == planSlug } }
+
+    private var task: Task<Void, Never>?
+
+    /// Runs one flow at a time; starting another or going back cancels the running helper.
+    func start(_ work: @escaping () async -> Void) {
+        task?.cancel()
+        task = Task { await work() }
+    }
+
+    func cancel() {
+        task?.cancel()
+        isBusy = false
+    }
+
+    private func perform(_ work: () async throws -> Void) async {
+        isBusy = true
+        errorMessage = nil
+        defer { isBusy = false }
+        do {
+            try await work()
+        } catch is CancellationError {
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func startOver() {
+        cancel()
+        step = .choose
+        errorMessage = nil
+    }
+
+    // MARK: DigitalOcean
+
+    private func validToken() async throws -> String {
+        if let token, Date().timeIntervalSince(tokenIssuedAt) < 55 * 60 {
+            return token
+        }
+        let signedIn = try await Helper.run(["--do-sign-in"])
+        guard let token = signedIn.token else { throw HelperError(errorDescription: "DigitalOcean did not return a sign-in.") }
+        self.token = token
+        tokenIssuedAt = Date()
+        return token
+    }
+
+    func signIn() async {
+        step = .doSignIn
+        await perform {
+            let token = try await validToken()
+            let options = try await Helper.run(["--do-options"], token: token)
+            regions = options.regions ?? []
+            plans = options.plans ?? []
+            regionSlug = regions.first?.slug
+            step = .doPlan
+        }
+    }
+
+    func createServer() async {
+        step = .doCreating
+        progressSteps = []
+        await perform {
+            let created = try await Helper.run(["--do-create", regionSlug ?? "", planSlug], token: try await validToken()) { step in
+                progressSteps.append(step)
+            }
+            guard let link = created.link else { throw HelperError(errorDescription: "DigitalOcean did not return the relay.") }
+            // Save before verifying: the server is already billed, so its link must never be lost.
+            try save(link: link, provider: .digitalOcean, name: regions.first { $0.slug == regionSlug }?.name ?? "DigitalOcean")
+        }
+        if errorMessage == nil, let link {
+            await verify(link: link, provider: .digitalOcean, name: serverName)
+        }
+    }
+
+    func removeServer() async {
+        await perform {
+            _ = try await Helper.run(["--do-remove-all"], token: try await validToken())
+            Keychain.deleteLink()
+            link = nil
+            provider = nil
+            report = nil
+            step = .choose
+        }
+    }
+
+    // MARK: Another VPS and pasted links
+
+    func prepareOtherVPS() async {
+        step = .otherVPS
+        guard relayCommand == nil else { return }
+        await perform {
+            relayCommand = try await Helper.run(["--new-relay-command"])
+        }
+    }
+
+    func verifyOtherVPS() async {
+        guard let relayCommand, let port = relayCommand.port, let key = relayCommand.key else { return }
+        await perform {
+            let built = try await Helper.run(["--link", vpsAddress, String(port), key])
+            pastedLink = built.link ?? ""
+        }
+        if errorMessage == nil {
+            await verify(link: pastedLink, provider: .otherVPS, name: "Your VPS")
+        }
+    }
+
+    // MARK: Doctor
+
+    func verify(link newLink: String, provider newProvider: Provider, name: String) async {
+        let previousStep = step
+        step = .verifying
+        await perform {
+            report = try await runDoctor(link: newLink)
+            try save(link: newLink, provider: newProvider, name: name)
+            step = .connected
+        }
+        if errorMessage != nil, previousStep != .doCreating {
+            step = previousStep
+        }
+    }
+
+    func runDoctor(link: String) async throws -> DoctorReport {
+        let result = try await Helper.run(["--doctor", link])
+        return DoctorReport(egressIP: result.egress_ip ?? "", tcpMs: result.tcp_ms ?? 0, udpMs: result.udp_ms ?? 0)
+    }
+
+    func runDiagnostics() async {
+        guard let link else { return }
+        report = nil
+        diagnosticsFailure = nil
+        do {
+            report = try await runDoctor(link: link)
+        } catch {
+            diagnosticsFailure = error.localizedDescription
+        }
+    }
+
+    func refreshReport() async {
+        guard let link else { return }
+        report = try? await runDoctor(link: link)
+    }
+
+    private func save(link newLink: String, provider newProvider: Provider, name: String) throws {
+        try Keychain.save(link: newLink)
+        link = newLink
+        provider = newProvider
+        serverName = name
+    }
+
+    // MARK: System
+
+    var startsAtLogin: Bool {
+        get { SMAppService.mainApp.status == .enabled }
+        set {
+            do {
+                if newValue { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            } catch {
+                errorMessage = "Could not change the login item: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    var isDiscordInstalled: Bool {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.hnc.Discord") != nil
+    }
+
+    var isDiscordRunning: Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: "com.hnc.Discord").isEmpty
+    }
+}
