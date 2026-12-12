@@ -267,8 +267,8 @@ fn browse_discord(_: &mut State, tx: &mut Tx) {
     });
 }
 
-/// Saves the profile and hands it to the platform: the elevated setup on Windows, the isolated
-/// Discord session on Linux.
+/// Saves the profile and hands it to the platform: the elevated setup on Windows, Discord in
+/// the relay cgroup on Linux.
 fn apply_profile(s: &State) -> Result<()> {
     let prefs = s.preferences();
     Settings::import(&prefs)?;
@@ -319,7 +319,7 @@ fn toggle_connection(s: &mut State) {
     let _ = s;
 }
 
-/// Linux: opens Discord in the isolated session that routes it through the relay.
+/// Linux: opens Discord in the relay cgroup, so only its traffic goes through the VPS.
 fn launch_discord(s: &mut State) {
     if let Err(error) = apply_profile(s) {
         s.error = format!("{error:#}");
