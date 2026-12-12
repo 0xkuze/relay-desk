@@ -265,6 +265,24 @@ mod tests {
     }
 
     #[test]
+    fn validate_accepts_only_public_relays_with_a_32_byte_key() {
+        let settings = |server: [u8; 4], server_port: u16, password: String| Settings {
+            server: server.into(),
+            server_port,
+            password,
+            discord: PathBuf::new(),
+            start_on_login: false,
+        };
+        let key = new_password().unwrap();
+        assert!(settings([159, 203, 10, 20], 24567, key.clone()).validate().is_ok());
+        for blocked in [[0, 1, 2, 3], [10, 0, 0, 1], [127, 0, 0, 1], [169, 254, 169, 254], [100, 64, 0, 1], [224, 0, 0, 1], [203, 0, 113, 7]] {
+            assert!(settings(blocked, 24567, key.clone()).validate().is_err(), "{blocked:?}");
+        }
+        assert!(settings([159, 203, 10, 20], 1023, key.clone()).validate().is_err());
+        assert!(settings([159, 203, 10, 20], 24567, "c2hvcnQ=".into()).validate().is_err());
+    }
+
+    #[test]
     fn new_passwords_are_distinct_32_byte_keys() {
         let (a, b) = (new_password().unwrap(), new_password().unwrap());
         assert_ne!(a, b);
