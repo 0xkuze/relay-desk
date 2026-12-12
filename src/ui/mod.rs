@@ -49,6 +49,7 @@ pub struct State {
     region: usize,
     plan: usize,
     billing_ok: bool,
+    confirm_remove: bool,
     progress: Vec<String>,
     report: Option<doctor::Report>,
     discord: TextEdit,
@@ -106,6 +107,7 @@ impl State {
             region: 0,
             plan: 0,
             billing_ok: false,
+            confirm_remove: false,
             progress: Vec::new(),
             report: None,
             discord: TextEdit::new(discord.to_string_lossy()),
@@ -240,6 +242,19 @@ fn do_create(s: &mut State) {
             s.link.replace_text(server.link());
             go(s, Screen::Check);
             run_check(s);
+        },
+    );
+}
+
+/// Deletes the droplets and firewalls Relay Desk created; signs in again because tokens last an hour.
+fn remove_server(s: &mut State) {
+    s.confirm_remove = false;
+    in_background(
+        s,
+        |_| digitalocean::remove_all(&digitalocean::sign_in()?),
+        |s, ()| {
+            s.link.replace_text(String::new());
+            go(s, Screen::Start);
         },
     );
 }

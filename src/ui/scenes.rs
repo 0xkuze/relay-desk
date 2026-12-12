@@ -59,6 +59,11 @@ pub const ALL: &[(&str, fn(&mut State))] = &[
         s.autostart = true;
         go(s, Screen::Settings);
     }),
+    ("settings-remove", |s| {
+        fixture_relay(s);
+        go(s, Screen::Settings);
+        s.confirm_remove = true;
+    }),
 ];
 
 fn fixture_link() -> String {

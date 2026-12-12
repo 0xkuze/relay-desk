@@ -315,6 +315,14 @@ fn status(s: &State, p: &Palette) -> El {
         .child(footer(vec![settings, quit]))
 }
 
+fn remove_buttons(s: &State, p: &Palette) -> Vec<El> {
+    if !s.confirm_remove {
+        return vec![action(p, "Remove server", "remove-server", Kind::Secondary, !s.busy, |s: &mut State| s.confirm_remove = true)];
+    }
+    let cancel = action(p, "Cancel", "cancel-remove", Kind::Secondary, true, |s: &mut State| s.confirm_remove = false);
+    vec![cancel, action(p, "Delete server", "confirm-remove", Kind::Primary, true, remove_server)]
+}
+
 fn settings(s: &State, p: &Palette) -> El {
     let host = Server::parse(&s.link.text).map_or("Not set".into(), |server| format!("{}:{}", server.host, server.port));
     let copy = button(p, "Copy", "copy-link", Kind::Secondary, true).on_press_tx(copy_link);
@@ -326,12 +334,15 @@ fn settings(s: &State, p: &Palette) -> El {
         .child(footer(vec![copy, replace]))
         .child(section(p, "Diagnostics"))
         .child(check_card(s, p))
-        .child(footer(vec![rerun]));
+        .child(footer(vec![rerun]))
+        .child(section(p, "DigitalOcean"))
+        .child(card(p).child(list_row(p, &TRASH, "Remove server", "Deletes the relay Relay Desk created in your DigitalOcean account and stops its billing. You will need to set up a relay again.", el())))
+        .child(footer(remove_buttons(s, p)));
     if s.look == Look::Windows {
         let autostart = switch(p, "autostart", "Start with Windows", s.autostart).on_press(toggle_autostart);
         page = page.child(card(p).child(list_row(p, &POWER, "Start with Windows", "Connect automatically when you sign in.", autostart)));
     }
-    page
+    page.key("settings-page").scroll(ScrollSpec { stick_bottom: false })
 }
 
 #[cfg(test)]
