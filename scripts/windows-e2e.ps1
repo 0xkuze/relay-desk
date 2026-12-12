@@ -70,12 +70,16 @@ try {
         Start-Sleep -Milliseconds 500
     }
 
-    $routedTcp = & $tcpProbe -sS -m 20 -o NUL -w '%{http_code}' http://1.1.1.1/
-    $directTcp = & "$env:SystemRoot/System32/curl.exe" -sS -m 20 -o NUL -w '%{http_code}' http://1.0.0.1/
-    $routedUdp = & $udpProbe -NoProfile -ExecutionPolicy Bypass -File $dnsProbe -Server 8.8.8.8
-    $directUdp = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $dnsProbe -Server 9.9.9.9
-    Write-Output "Stand-in TCP: HTTP $routedTcp. Other process TCP: HTTP $directTcp."
-    Write-Output "Stand-in UDP: $routedUdp. Other process UDP: $directUdp."
+    # Run every probe even if one fails; the ssserver log decides the result.
+    $PSNativeCommandUseErrorActionPreference = $false
+    $routedTcp = & $tcpProbe -sS -m 20 -o NUL -w '%{http_code}' http://1.1.1.1/ 2>&1
+    $directTcp = & "$env:SystemRoot/System32/curl.exe" -sS -m 20 -o NUL -w '%{http_code}' http://1.0.0.1/ 2>&1
+    $routedUdp = & $udpProbe -NoProfile -ExecutionPolicy Bypass -File $dnsProbe -Server 8.8.8.8 2>&1
+    $directUdp = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $dnsProbe -Server 9.9.9.9 2>&1
+    Write-Output "Stand-in TCP: $routedTcp"
+    Write-Output "Other process TCP: $directTcp"
+    Write-Output "Stand-in UDP: $routedUdp"
+    Write-Output "Other process UDP: $directUdp"
 } finally {
     Stop-Process -InputObject $engine, $server -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 1
@@ -90,6 +94,8 @@ $checks = [ordered]@{
     'stand-in TCP went through ssserver' = $log -match 'established tcp tunnel \S+ <-> 1\.1\.1\.1:80'
     'stand-in UDP went through ssserver' = $log -match 'udp relay \S+ -> 8\.8\.8\.8:53'
     'stand-in UDP answer came back through ssserver' = $log -match 'udp relay \S+ <- 8\.8\.8\.8:53'
+    'stand-in got the DNS answer' = "$routedUdp" -match '^DNS answer'
+    'stand-in TCP got an HTTP answer' = "$routedTcp" -match '^[1-5][0-9][0-9]$'
     'other process TCP stayed direct' = $log -notmatch '1\.0\.0\.1'
     'other process UDP stayed direct' = $log -notmatch '9\.9\.9\.9'
 }

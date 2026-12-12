@@ -29,7 +29,7 @@ use std::{
     mem::{offset_of, size_of},
     net::{Ipv4Addr, SocketAddr, SocketAddrV4},
     ptr,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Condvar, Mutex, MutexGuard},
     thread,
     time::Duration,
 };
@@ -63,6 +63,8 @@ const SOCKET_EVENTS: &str =
 /// The largest UDP payload an IPv4 datagram can carry.
 const MAX_UDP_PAYLOAD: usize = 65_507;
 const UDP_SESSION_IDLE: Duration = Duration::from_secs(180);
+/// How long a new connection waits for the socket monitor before asking Windows for its owner.
+const SOCKET_EVENT_WAIT: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy)]
 struct Flow {
@@ -82,6 +84,7 @@ struct Engine {
     relay: SocketAddrV4,
     /// Whether each (protocol, local port) belongs to Discord.
     owners: Mutex<HashMap<(u8, u16), bool>>,
+    owners_changed: Condvar,
     /// Discord's TCP connections by local port.
     tcp_flows: Mutex<HashMap<u16, Flow>>,
 }
@@ -120,6 +123,7 @@ async fn serve(settings: &Settings) -> Result<Infallible> {
             .to_owned(),
         relay,
         owners: Mutex::default(),
+        owners_changed: Condvar::new(),
         tcp_flows: Mutex::default(),
     });
     let sockets = Handle::open(
@@ -177,6 +181,7 @@ impl Engine {
             } else {
                 let is_discord = self.is_discord_process(event.socket_process());
                 lock(&self.owners).insert(key, is_discord);
+                self.owners_changed.notify_all();
             }
         }
     }
@@ -197,7 +202,8 @@ impl Engine {
                 self.return_tcp(packet, &endpoints);
                 continue;
             }
-            if !self.is_discord_port(endpoints.protocol, endpoints.source.port())? {
+            let is_connection_start = routing::is_connection_start(packet, &endpoints);
+            if !self.is_discord_port(&endpoints, is_connection_start)? {
                 self.pass(packet, &address);
                 continue;
             }
@@ -207,7 +213,7 @@ impl Engine {
                 interface: address.interface(),
             };
             if endpoints.protocol == routing::TCP {
-                self.redirect_tcp(packet, &endpoints, flow);
+                self.redirect_tcp(packet, &endpoints, flow, is_connection_start);
             } else {
                 let payload = routing::udp_payload(packet, &endpoints).to_vec();
                 datagrams
@@ -218,12 +224,26 @@ impl Engine {
     }
 
     /// Sends one of Discord's TCP packets to the relay listener over loopback.
-    fn redirect_tcp(&self, packet: &mut [u8], endpoints: &Endpoints, flow: Flow) {
+    fn redirect_tcp(
+        &self,
+        packet: &mut [u8],
+        endpoints: &Endpoints,
+        flow: Flow,
+        is_connection_start: bool,
+    ) {
         let port = flow.local.port();
         {
             let mut flows = lock(&self.tcp_flows);
-            if routing::is_connection_start(packet, endpoints) || !flows.contains_key(&port) {
-                eprintln!("Routing Discord TCP {} -> {}", flow.local, flow.remote);
+            if is_connection_start || !flows.contains_key(&port) {
+                let kind = if is_connection_start {
+                    "new"
+                } else {
+                    "existing"
+                };
+                eprintln!(
+                    "Routing {kind} Discord TCP {} -> {}",
+                    flow.local, flow.remote
+                );
                 flows.insert(port, flow);
             }
         }
@@ -248,17 +268,36 @@ impl Engine {
         self.inject(packet, &mut Address::inbound(flow.interface));
     }
 
-    fn is_discord_port(&self, protocol: u8, port: u16) -> Result<bool> {
-        if let Some(&known) = lock(&self.owners).get(&(protocol, port)) {
+    fn is_discord_port(&self, endpoints: &Endpoints, is_connection_start: bool) -> Result<bool> {
+        let key = (endpoints.protocol, endpoints.source.port());
+        let mut owners = lock(&self.owners);
+        if is_connection_start {
+            // Windows reports the connect before the SYN leaves, but the socket monitor may not
+            // have read it yet, and the connection table can still miss the new socket.
+            owners = self
+                .owners_changed
+                .wait_timeout_while(owners, SOCKET_EVENT_WAIT, |owners| {
+                    !owners.contains_key(&key)
+                })
+                .expect("a panic stops the whole worker, so locks are never poisoned")
+                .0;
+        }
+        if let Some(&known) = owners.get(&key) {
             return Ok(known);
         }
-        // The socket monitor can lag behind the first packet, and sockets opened before the
-        // engine started have no event, so ask Windows for the owner.
-        let Some(process) = owning_process(protocol, port)? else {
+        drop(owners);
+        // Sockets opened before the engine started have no event, so ask Windows for the owner.
+        let Some(process) = owning_process(key.0, key.1)? else {
+            if is_connection_start {
+                eprintln!(
+                    "No owner found for the new TCP connection from {}",
+                    endpoints.source
+                );
+            }
             return Ok(false);
         };
         let is_discord = self.is_discord_process(process);
-        lock(&self.owners).insert((protocol, port), is_discord);
+        lock(&self.owners).insert(key, is_discord);
         Ok(is_discord)
     }
 
