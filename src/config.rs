@@ -64,6 +64,19 @@ impl Server {
     }
 }
 
+const INSTALL_URL: &str = "https://raw.githubusercontent.com/0xkuze/relay-desk/main/server/install.sh";
+
+/// The shell command that installs the relay on any VPS; the key is Base64, so it needs no quoting.
+pub fn install_command(port: u16, key: &str) -> String {
+    format!("curl -fsSL {INSTALL_URL} | sudo bash -s -- {port} {key}")
+}
+
+/// Link of a relay installed with `install_command`; parsing it applies the same checks as a pasted link.
+pub fn vps_link(ip: &str, port: u16, key: &str) -> Result<String> {
+    let host = ip.trim().parse().context("Enter the IPv4 address of your VPS, like 203.0.113.7.")?;
+    Ok(Server::parse(&Server { host, port, password: key.to_owned() }.link())?.link())
+}
+
 pub fn random_key() -> Result<[u8; 32]> {
     let mut key = [0u8; 32];
     getrandom::fill(&mut key).context("Could not generate a random key.")?;
@@ -254,6 +267,24 @@ mod tests {
         }
         .link();
         assert!(Server::parse(&valid.replace(METHOD, "aes-128-gcm")).is_err());
+    }
+
+    #[test]
+    fn install_command_passes_port_and_key_to_the_installer() {
+        assert_eq!(
+            install_command(24567, "a2V5+/=="),
+            format!("curl -fsSL {INSTALL_URL} | sudo bash -s -- 24567 a2V5+/==")
+        );
+    }
+
+    #[test]
+    fn vps_link_round_trips_and_rejects_host_names_and_bad_keys() {
+        let key = new_password().unwrap();
+        let link = vps_link(" 203.0.113.7 ", 24567, &key).unwrap();
+        let expected = Server { host: Ipv4Addr::new(203, 0, 113, 7), port: 24567, password: key.clone() };
+        assert_eq!(Server::parse(&link).unwrap(), expected);
+        assert!(vps_link("vps.example.com", 24567, &key).is_err());
+        assert!(vps_link("203.0.113.7", 24567, "short").is_err());
     }
 
     #[test]
