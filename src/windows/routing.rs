@@ -1,4 +1,4 @@
-//! Routing decisions and IPv4 rewrites for the Windows capture engine. Plain byte handling, so
+//! Routing decisions and packet rewrites for the Windows capture engine. Plain byte handling, so
 //! its tests also run on other platforms.
 
 use std::net::{Ipv4Addr, SocketAddrV4};
@@ -14,17 +14,10 @@ pub struct Endpoints {
     transport_offset: usize,
 }
 
+/// Reads an IPv4 TCP or UDP packet. Fragments are refused: only the first carries the ports,
+/// and none of them holds the whole payload.
 pub fn parse(packet: &[u8]) -> Option<Endpoints> {
-    let header_len = usize::from(packet.first()? & 0x0f) * 4;
-    let protocol = *packet.get(9)?;
-    let transport_len = if protocol == TCP { 20 } else { 8 };
-    let is_tcp_or_udp = protocol == TCP || protocol == UDP;
-    if packet[0] >> 4 != 4 || header_len < 20 || !is_tcp_or_udp {
-        return None;
-    }
-    if packet.len() < header_len + transport_len {
-        return None;
-    }
+    let (protocol, header_len) = ipv4_transport(packet)?;
     let endpoint = |address: usize, port: usize| {
         SocketAddrV4::new(
             Ipv4Addr::new(
@@ -44,6 +37,64 @@ pub fn parse(packet: &[u8]) -> Option<Endpoints> {
     })
 }
 
+/// The local socket of an IPv6 TCP or UDP packet.
+pub struct Ipv6Source {
+    pub protocol: u8,
+    pub port: u16,
+    pub is_connection_start: bool,
+}
+
+/// Reads an IPv6 TCP or UDP packet. Fragments and unknown extension headers are refused.
+pub fn parse_ipv6(packet: &[u8]) -> Option<Ipv6Source> {
+    let (protocol, offset) = ipv6_transport(packet)?;
+    Some(Ipv6Source {
+        protocol,
+        port: u16::from_be_bytes([packet[offset], packet[offset + 1]]),
+        is_connection_start: is_tcp_syn(packet, protocol, offset),
+    })
+}
+
+/// The protocol and offset of the TCP or UDP header of an unfragmented IPv4 packet.
+fn ipv4_transport(packet: &[u8]) -> Option<(u8, usize)> {
+    let header_len = usize::from(packet.first()? & 0x0f) * 4;
+    let flags_and_offset = u16::from_be_bytes([*packet.get(6)?, *packet.get(7)?]);
+    let is_fragment = flags_and_offset & 0x3fff != 0;
+    if packet[0] >> 4 != 4 || header_len < 20 || is_fragment {
+        return None;
+    }
+    tcp_or_udp(packet, *packet.get(9)?, header_len)
+}
+
+/// The protocol and offset of the TCP or UDP header of an IPv6 packet.
+fn ipv6_transport(packet: &[u8]) -> Option<(u8, usize)> {
+    if packet.first()? >> 4 != 6 {
+        return None;
+    }
+    let mut protocol = *packet.get(6)?;
+    let mut offset = 40;
+    // Hop-by-hop, routing and destination options headers may come before TCP or UDP.
+    while matches!(protocol, 0 | 43 | 60) {
+        protocol = *packet.get(offset)?;
+        offset += (usize::from(*packet.get(offset + 1)?) + 1) * 8;
+    }
+    tcp_or_udp(packet, protocol, offset)
+}
+
+/// Accepts a TCP or UDP header that fits in the packet at the offset.
+fn tcp_or_udp(packet: &[u8], protocol: u8, offset: usize) -> Option<(u8, usize)> {
+    let header_len = match protocol {
+        TCP => 20,
+        UDP => 8,
+        _ => return None,
+    };
+    (packet.len() >= offset + header_len).then_some((protocol, offset))
+}
+
+/// A SYN without ACK opens a new TCP connection.
+fn is_tcp_syn(packet: &[u8], protocol: u8, offset: usize) -> bool {
+    protocol == TCP && packet[offset + 13] & 0x12 == 0x02
+}
+
 /// What the capture does with an outbound packet.
 #[derive(Debug, PartialEq)]
 pub enum Verdict {
@@ -52,20 +103,19 @@ pub enum Verdict {
     Drop,
 }
 
-/// Other apps' packets pass and Discord's go to the relay. While the owner is unknown the packet
-/// is dropped, never passed: TCP resends a SYN about a second later, when the owner is known,
-/// and a dropped datagram is ordinary UDP loss.
-pub fn verdict(is_discord: Option<bool>) -> Verdict {
+/// Other apps' packets pass. Discord's IPv4 goes to the relay; its IPv6 is dropped, so Discord
+/// falls back to IPv4. While the owner is unknown the packet is dropped, never passed: TCP resends
+/// a SYN about a second later, when the owner is known, and a dropped datagram is ordinary UDP loss.
+pub fn verdict(is_ipv6: bool, is_discord: Option<bool>) -> Verdict {
     match is_discord {
         Some(false) => Verdict::Pass,
-        Some(true) => Verdict::Relay,
-        None => Verdict::Drop,
+        Some(true) if !is_ipv6 => Verdict::Relay,
+        _ => Verdict::Drop,
     }
 }
 
-/// A SYN without ACK opens a new TCP connection.
 pub fn is_connection_start(packet: &[u8], endpoints: &Endpoints) -> bool {
-    endpoints.protocol == TCP && packet[endpoints.transport_offset + 13] & 0x12 == 0x02
+    is_tcp_syn(packet, endpoints.protocol, endpoints.transport_offset)
 }
 
 /// Replaces both endpoints in place. The caller recomputes the checksums.
@@ -203,9 +253,64 @@ mod tests {
 
     #[test]
     fn packets_with_an_unknown_owner_are_dropped_not_passed() {
-        assert_eq!(verdict(Some(false)), Verdict::Pass);
-        assert_eq!(verdict(Some(true)), Verdict::Relay);
-        assert_eq!(verdict(None), Verdict::Drop);
+        assert_eq!(verdict(false, Some(false)), Verdict::Pass);
+        assert_eq!(verdict(false, Some(true)), Verdict::Relay);
+        assert_eq!(verdict(false, None), Verdict::Drop);
+    }
+
+    #[test]
+    fn discord_ipv6_is_dropped_and_other_ipv6_passes() {
+        assert_eq!(verdict(true, Some(true)), Verdict::Drop);
+        assert_eq!(verdict(true, Some(false)), Verdict::Pass);
+        assert_eq!(verdict(true, None), Verdict::Drop);
+    }
+
+    /// An IPv6 header with the given next header, followed by `rest`.
+    fn ipv6(next_header: u8, rest: &[u8]) -> Vec<u8> {
+        let mut packet = vec![0x60, 0, 0, 0, 0, 0, next_header, 64];
+        packet.extend_from_slice(&[0; 32]);
+        packet.extend_from_slice(rest);
+        packet
+    }
+
+    #[test]
+    fn ipv6_parse_reads_the_local_port_past_extension_headers() {
+        let mut syn = [0u8; 20];
+        syn[..2].copy_from_slice(&50_000u16.to_be_bytes());
+        syn[13] = 0x02;
+        let source = parse_ipv6(&ipv6(TCP, &syn)).unwrap();
+        assert_eq!((source.protocol, source.port), (TCP, 50_000));
+        assert!(source.is_connection_start);
+
+        let mut hop_by_hop = vec![UDP, 0, 0, 0, 0, 0, 0, 0];
+        hop_by_hop.extend_from_slice(&[0xc3, 0x54, 0, 53, 0, 8, 0, 0]);
+        let source = parse_ipv6(&ipv6(0, &hop_by_hop)).unwrap();
+        assert_eq!((source.protocol, source.port), (UDP, 50_004));
+        assert!(!source.is_connection_start);
+
+        syn[13] = 0x12;
+        assert!(!parse_ipv6(&ipv6(TCP, &syn)).unwrap().is_connection_start);
+    }
+
+    #[test]
+    fn ipv6_parse_refuses_fragments_ipv4_and_truncated_headers() {
+        let fragment = [UDP, 0, 0, 1, 0, 0, 0, 1, 0xc3, 0x54, 0, 53, 0, 8, 0, 0];
+        assert!(parse_ipv6(&ipv6(44, &fragment)).is_none());
+        assert!(parse_ipv6(&ipv6(UDP, &[0; 7])).is_none());
+        assert!(parse_ipv6(&ipv6(0, &[UDP, 0])).is_none());
+        let ipv4 = udp_packet(endpoint("1.1.1.1:1"), endpoint("2.2.2.2:2"), b"").unwrap();
+        assert!(parse_ipv6(&ipv4).is_none());
+    }
+
+    #[test]
+    fn parse_refuses_ipv4_fragments() {
+        let mut packet = udp_packet(endpoint("1.1.1.1:1"), endpoint("2.2.2.2:2"), b"").unwrap();
+        assert!(parse(&packet).is_some());
+        packet[6] = 0x20; // More fragments.
+        assert!(parse(&packet).is_none());
+        packet[6] = 0;
+        packet[7] = 0x10; // A later fragment.
+        assert!(parse(&packet).is_none());
     }
 
     #[test]

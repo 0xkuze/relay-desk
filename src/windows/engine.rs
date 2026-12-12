@@ -1,15 +1,16 @@
 //! Routes the selected Discord's IPv4 TCP and UDP through the Shadowsocks relay.
 //!
 //! A socket-layer handle learns which local ports belong to Discord. The network handle sees
-//! outbound IPv4 TCP and UDP to public addresses other than the VPS and passes other apps'
-//! packets back unchanged. Discord's TCP is reflected over loopback into an in-process listener;
-//! its UDP goes straight from the capture to the relay. Replies are injected as if they came
-//! from the original remote. Discord packets are never passed through, so they are dropped,
-//! not sent direct, whenever the relay cannot carry them.
+//! outbound TCP and UDP to public addresses other than the VPS and passes other apps' packets
+//! back unchanged. Discord's IPv6 is dropped, so it falls back to IPv4. Discord's TCP is
+//! reflected over loopback into an in-process listener; its UDP goes straight from the capture
+//! to the relay. Replies are injected as if they came from the original remote. Discord packets
+//! are never passed through, so they are dropped, not sent direct, whenever the relay cannot
+//! carry them.
 
 use super::{
     divert::{self, Address, Handle},
-    routing::{self, Endpoints, Verdict},
+    routing::{self, Endpoints, Ipv6Source, Verdict},
     write_status,
 };
 use crate::{CONNECTED_STATUS, config::Settings};
@@ -62,6 +63,9 @@ const PUBLIC_DESTINATION: &str = "(ip.DstAddr < 10.0.0.0 or ip.DstAddr > 10.255.
     and (ip.DstAddr < 172.16.0.0 or ip.DstAddr > 172.31.255.255) \
     and (ip.DstAddr < 192.168.0.0 or ip.DstAddr > 192.168.255.255) \
     and ip.DstAddr < 224.0.0.0";
+/// Unique local, link-local, site-local and multicast IPv6 destinations (all from fc00::) stay
+/// direct.
+const PUBLIC_IPV6_DESTINATION: &str = "ipv6.DstAddr < fc00::";
 // Loopback events include the relay's own reflected connections, which reuse Discord's ports.
 const SOCKET_EVENTS: &str =
     "!loopback and (tcp or udp) and (event == BIND or event == CONNECT or event == CLOSE)";
@@ -113,9 +117,12 @@ async fn serve(settings: &Settings) -> Result<Infallible> {
     let SocketAddr::V4(relay) = listener.local_addr()? else {
         bail!("The TCP relay must listen on IPv4.");
     };
+    // Fragments are captured too, so Discord's cannot slip past; WinDivert finds no TCP or UDP
+    // header in a fragment after the first.
     let filter = format!(
-        "ip and !fragment and (tcp or udp) and ((outbound and !loopback and ip.DstAddr != {} and {PUBLIC_DESTINATION}) \
-         or (loopback and tcp.SrcPort == {}))",
+        "(tcp or udp or fragment) and ((outbound and !loopback \
+         and ((ip and ip.DstAddr != {} and {PUBLIC_DESTINATION}) or (ipv6 and {PUBLIC_IPV6_DESTINATION}))) \
+         or (ip and loopback and tcp.SrcPort == {}))",
         settings.server,
         relay.port()
     );
@@ -199,8 +206,14 @@ impl Engine {
                 .recv(&mut buffer)
                 .context("The packet capture stopped")?;
             let packet = &mut buffer[..len];
+            if let Some(source) = routing::parse_ipv6(packet) {
+                self.filter_ipv6(packet, &address, &source)?;
+                continue;
+            }
+            // What neither parser reads is a fragment or an IPv6 packet with unusual headers.
+            // Windows fragments its own packets only after this layer, so these are hand-built
+            // and rare; their owner cannot be known, so they are dropped.
             let Some(endpoints) = routing::parse(packet) else {
-                self.pass(packet, &address);
                 continue;
             };
             if address.is_loopback() {
@@ -213,7 +226,7 @@ impl Engine {
                 endpoints.source.port(),
                 is_connection_start,
             )?;
-            match routing::verdict(owner) {
+            match routing::verdict(false, owner) {
                 Verdict::Pass => {
                     self.pass(packet, &address);
                     continue;
@@ -243,6 +256,24 @@ impl Engine {
                     .context("The UDP relay stopped")?;
             }
         }
+    }
+
+    fn filter_ipv6(&self, packet: &[u8], address: &Address, source: &Ipv6Source) -> Result<()> {
+        let owner =
+            self.is_discord_port(source.protocol, source.port, source.is_connection_start)?;
+        if routing::verdict(true, owner) == Verdict::Pass {
+            self.pass(packet, address);
+            return Ok(());
+        }
+        if source.is_connection_start {
+            let reason = if owner == Some(true) {
+                "it belongs to Discord"
+            } else {
+                "its owner is not known yet"
+            };
+            eprintln!("Dropped IPv6 TCP from local port {}: {reason}", source.port);
+        }
+        Ok(())
     }
 
     /// Sends one of Discord's TCP packets to the relay listener over loopback.
