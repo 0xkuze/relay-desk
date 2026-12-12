@@ -69,10 +69,8 @@ async fn check_relay(server: &Server) -> Result<Report> {
         .map_err(|error| anyhow!("UDP through the relay failed: {error}"))?;
     let resolver = Address::SocketAddress(SocketAddr::from((Ipv4Addr::new(1, 1, 1, 1), 53)));
     // SS2022 rejects a reused session and packet id as a replay, so each check needs a fresh session.
-    let mut session = [0u8; 8];
-    getrandom::fill(&mut session).map_err(|error| anyhow!("Could not generate a session: {error}"))?;
     let mut control = UdpSocketControlData::default();
-    control.client_session_id = u64::from_le_bytes(session);
+    control.client_session_id = getrandom::u64().context("Could not generate a session.")?;
     let mut reply = [0u8; 1500];
     // UDP may drop a datagram, so resend once per second instead of failing on the first loss.
     let length = loop {

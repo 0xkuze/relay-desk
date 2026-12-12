@@ -64,10 +64,14 @@ impl Server {
     }
 }
 
-pub fn new_password() -> Result<String> {
+pub fn random_key() -> Result<[u8; 32]> {
     let mut key = [0u8; 32];
-    getrandom::fill(&mut key).map_err(|error| anyhow::anyhow!("Could not generate a key: {error}"))?;
-    Ok(STANDARD.encode(key))
+    getrandom::fill(&mut key).context("Could not generate a random key.")?;
+    Ok(key)
+}
+
+pub fn new_password() -> Result<String> {
+    Ok(STANDARD.encode(random_key()?))
 }
 
 #[derive(Default, Serialize, Deserialize)]

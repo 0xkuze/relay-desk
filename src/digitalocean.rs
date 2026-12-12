@@ -1,6 +1,6 @@
 //! Creates a relay droplet on the user's DigitalOcean account: browser sign-in, region, plan, droplet, firewall.
 
-use crate::config::{Server, new_password};
+use crate::config::{Server, new_password, random_key};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Deserialize;
@@ -75,9 +75,7 @@ fn delete(token: &str, path: &str) -> Result<()> {
 }
 
 fn random_url_token() -> Result<String> {
-    let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).map_err(|error| anyhow::anyhow!("Could not generate a random value: {error}"))?;
-    Ok(URL_SAFE_NO_PAD.encode(bytes))
+    Ok(URL_SAFE_NO_PAD.encode(random_key()?))
 }
 
 fn open_browser(url: &str) -> Result<()> {
@@ -214,9 +212,8 @@ pub fn plans(token: &str) -> Result<Vec<Plan>> {
 }
 
 fn random_port() -> Result<u16> {
-    let mut bytes = [0u8; 2];
-    getrandom::fill(&mut bytes).map_err(|error| anyhow::anyhow!("Could not generate a port: {error}"))?;
-    Ok(20000 + u16::from_le_bytes(bytes) % 40000)
+    let offset = getrandom::u32().context("Could not generate a port.")? % 40000;
+    Ok(20000 + offset as u16)
 }
 
 pub fn user_data(port: u16, password: &str) -> String {
