@@ -99,7 +99,7 @@ fn write_status(value: &str) {
 }
 
 pub fn report_error(error: &anyhow::Error) {
-    write_status(&format!("Pending · {error}"));
+    write_status(&format!("Pending · {error:#}"));
 }
 
 fn wide(value: &std::ffi::OsStr) -> Vec<u16> {
@@ -185,41 +185,8 @@ pub fn setup(path: &Path) -> Result<()> {
     secure_dir(&dir, true)?;
     let private = dir.join("private");
     secure_dir(&private, false)?;
-    let source = env::current_exe()?;
     let image = dir.join("relay-desk.exe");
-    if !source.eq(&image) {
-        if image.exists() {
-            ensure!(
-                private.join("settings.json").is_file()
-                    && fs::symlink_metadata(&image)?.file_attributes() & 0x400 == 0,
-                "The existing file does not appear to be a Relay Desk installation."
-            );
-            let _ = tool("schtasks.exe", &["/End", "/TN", TASK]);
-        }
-        let staged = dir.join(format!("relay-desk.{}.pending", std::process::id()));
-        let mut input = fs::File::open(&source)?;
-        let mut output = fs::File::create_new(&staged)?;
-        io::copy(&mut input, &mut output)?;
-        output.sync_all()?;
-        drop(output);
-        let mut updated = fs::rename(&staged, &image);
-        for _ in 0..10 {
-            if !updated
-                .as_ref()
-                .is_err_and(|error| error.kind() == io::ErrorKind::PermissionDenied)
-            {
-                break;
-            }
-            thread::sleep(Duration::from_millis(200));
-            updated = fs::rename(&staged, &image);
-        }
-        if let Err(error) = updated {
-            let _ = fs::remove_file(&staged);
-            return Err(error)
-                .context("Close the installed copy of Relay Desk and save settings again.");
-        }
-        install_windivert(source.parent().context("Could not find the Relay Desk folder.")?, &dir)?;
-    }
+    install_files(&dir, &image, &private)?;
     release_proxifyre()?;
 
     let _ = tool("schtasks.exe", &["/End", "/TN", TASK]);
@@ -227,6 +194,58 @@ pub fn setup(path: &Path) -> Result<()> {
         private.join("settings.json"),
         serde_json::to_vec_pretty(&settings)?,
     )?;
+    register_task(&settings, &image, &private)?;
+    write_status("Starting");
+    tool("schtasks.exe", &["/Run", "/TN", TASK])?;
+    Ok(())
+}
+
+/// Copies this executable and the driver files into the installation folder.
+fn install_files(dir: &Path, image: &Path, private: &Path) -> Result<()> {
+    let source = env::current_exe()?;
+    if source == image {
+        return Ok(());
+    }
+    if image.exists() {
+        ensure!(
+            private.join("settings.json").is_file()
+                && fs::symlink_metadata(image)?.file_attributes() & 0x400 == 0,
+            "The existing file does not appear to be a Relay Desk installation."
+        );
+        let _ = tool("schtasks.exe", &["/End", "/TN", TASK]);
+    }
+    copy_executable(&source, dir, image)?;
+    install_windivert(source.parent().context("Could not find the Relay Desk folder.")?, dir)
+}
+
+/// Stages the copy first so a failed update keeps the installed executable intact.
+fn copy_executable(source: &Path, dir: &Path, image: &Path) -> Result<()> {
+    let staged = dir.join(format!("relay-desk.{}.pending", std::process::id()));
+    let mut input = fs::File::open(source)?;
+    let mut output = fs::File::create_new(&staged)?;
+    io::copy(&mut input, &mut output)?;
+    output.sync_all()?;
+    drop(output);
+    let mut updated = fs::rename(&staged, image);
+    for _ in 0..10 {
+        if !updated
+            .as_ref()
+            .is_err_and(|error| error.kind() == io::ErrorKind::PermissionDenied)
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(200));
+        updated = fs::rename(&staged, image);
+    }
+    if let Err(error) = updated {
+        let _ = fs::remove_file(&staged);
+        return Err(error)
+            .context("Close the installed copy of Relay Desk and save settings again.");
+    }
+    Ok(())
+}
+
+fn register_task(settings: &Settings, image: &Path, private: &Path) -> Result<()> {
     let triggers = if settings.start_on_login {
         format!(
             "<Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{}</UserId></LogonTrigger></Triggers>",
@@ -262,8 +281,6 @@ pub fn setup(path: &Path) -> Result<()> {
             "/F",
         ],
     )?;
-    write_status("Starting");
-    tool("schtasks.exe", &["/Run", "/TN", TASK])?;
     Ok(())
 }
 

@@ -1,9 +1,9 @@
 //! Minimal binding to WinDivert 2.2, loaded at run time from the folder of relay-desk.exe so
 //! the interface still opens when the DLL is missing.
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use std::{
-    ffi::{CString, c_void},
+    ffi::{CStr, CString, c_void},
     io,
     mem::transmute,
     os::windows::ffi::OsStrExt,
@@ -20,8 +20,6 @@ pub const LAYER_NETWORK: i32 = 0;
 pub const LAYER_SOCKET: i32 = 3;
 pub const FLAG_SNIFF: u64 = 0x1;
 pub const FLAG_RECV_ONLY: u64 = 0x4;
-pub const EVENT_SOCKET_BIND: u8 = 3;
-pub const EVENT_SOCKET_CONNECT: u8 = 4;
 pub const EVENT_SOCKET_CLOSE: u8 = 7;
 /// Largest packet WinDivert hands out (`WINDIVERT_MTU_MAX`).
 pub const MTU_MAX: usize = 40 + 0xffff;
@@ -99,6 +97,7 @@ struct Api {
     send: unsafe extern "C" fn(HANDLE, *const c_void, u32, *mut u32, *const Address) -> i32,
     close: unsafe extern "C" fn(HANDLE) -> i32,
     checksums: unsafe extern "C" fn(*mut c_void, u32, *mut Address, u64) -> i32,
+    compile: unsafe extern "C" fn(*const u8, i32, *mut u8, u32, *mut *const u8, *mut u32) -> i32,
 }
 
 static API: OnceLock<Api> = OnceLock::new();
@@ -134,6 +133,7 @@ pub fn load(folder: &Path) -> Result<()> {
             send: transmute(symbol("WinDivertSend")?),
             close: transmute(symbol("WinDivertClose")?),
             checksums: transmute(symbol("WinDivertHelperCalcChecksums")?),
+            compile: transmute(symbol("WinDivertHelperCompileFilter")?),
         }
     };
     let _ = API.set(api);
@@ -151,8 +151,9 @@ impl Handle {
         let filter = CString::new(filter)?;
         let handle = unsafe { (api().open)(filter.as_ptr().cast(), layer, 0, flags) };
         if handle == INVALID_HANDLE_VALUE {
-            return Err(io::Error::last_os_error())
-                .context("WinDivert could not start the capture");
+            let error = io::Error::last_os_error();
+            filter_error(&filter, layer)?;
+            return Err(error).context("WinDivert could not start the capture");
         }
         Ok(Self(handle))
     }
@@ -197,6 +198,27 @@ impl Handle {
         }
         Ok(())
     }
+}
+
+/// Explains why WinDivert rejects a filter, which it otherwise reports as an invalid parameter.
+fn filter_error(filter: &CStr, layer: i32) -> Result<()> {
+    let mut message = ptr::null();
+    let mut position = 0;
+    let compiled = unsafe {
+        (api().compile)(
+            filter.as_ptr().cast(),
+            layer,
+            ptr::null_mut(),
+            0,
+            &mut message,
+            &mut position,
+        )
+    };
+    if compiled != 0 {
+        return Ok(());
+    }
+    let message = unsafe { CStr::from_ptr(message.cast()) }.to_string_lossy();
+    bail!("WinDivert rejected the capture filter at character {position}: {message}.")
 }
 
 impl Drop for Handle {

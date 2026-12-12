@@ -51,11 +51,12 @@ use windows_sys::Win32::{
 };
 
 /// LAN, carrier-grade NAT, link-local, multicast and broadcast destinations stay direct.
-const PUBLIC_DESTINATION: &str = "!(ip.DstAddr >= 10.0.0.0 and ip.DstAddr <= 10.255.255.255) \
-    and !(ip.DstAddr >= 100.64.0.0 and ip.DstAddr <= 100.127.255.255) \
-    and !(ip.DstAddr >= 169.254.0.0 and ip.DstAddr <= 169.254.255.255) \
-    and !(ip.DstAddr >= 172.16.0.0 and ip.DstAddr <= 172.31.255.255) \
-    and !(ip.DstAddr >= 192.168.0.0 and ip.DstAddr <= 192.168.255.255) \
+// WinDivert only negates single tests, so each excluded range is spelled as "below or above".
+const PUBLIC_DESTINATION: &str = "(ip.DstAddr < 10.0.0.0 or ip.DstAddr > 10.255.255.255) \
+    and (ip.DstAddr < 100.64.0.0 or ip.DstAddr > 100.127.255.255) \
+    and (ip.DstAddr < 169.254.0.0 or ip.DstAddr > 169.254.255.255) \
+    and (ip.DstAddr < 172.16.0.0 or ip.DstAddr > 172.31.255.255) \
+    and (ip.DstAddr < 192.168.0.0 or ip.DstAddr > 192.168.255.255) \
     and ip.DstAddr < 224.0.0.0";
 const SOCKET_EVENTS: &str =
     "(tcp or udp) and (event == BIND or event == CONNECT or event == CLOSE)";
