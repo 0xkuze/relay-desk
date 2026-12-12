@@ -23,6 +23,7 @@ const NFT_TABLE: &str = "relay_desk";
 // Any mark and routing table id work, as long as other software on the system does not use them.
 const MARK: &str = "0x5244";
 const ROUTE_TABLE: &str = "5244";
+const REDIR_PORT: u16 = 19052;
 const DESKTOP_VARS: [&str; 5] = [
     "DISPLAY",
     "WAYLAND_DISPLAY",
@@ -78,13 +79,13 @@ async fn route_discord(
     user: &DesktopUser,
     desktop_env: &[OsString],
 ) -> Result<()> {
-    let config = Config::load_from_json_str(&settings.redir_json(), ConfigType::Local)?;
+    let config = Config::load_from_json_str(&settings.redir_json(REDIR_PORT), ConfigType::Local)?;
     config.check_integrity()?;
     let relay = Server::new(config)
         .await
         .context("Could not start the relay. Is another Relay Desk session running?")?;
     fs::create_dir_all(CGROUP).context("Relay Desk requires cgroup v2.")?;
-    install_routing(settings.local_port)?;
+    install_routing(REDIR_PORT)?;
     let discord = spawn_discord(&settings.discord, user, desktop_env)?;
     let mut terminate = signal(SignalKind::terminate())?;
     tokio::select! {
