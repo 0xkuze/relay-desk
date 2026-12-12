@@ -85,7 +85,7 @@ jobs:
 
       - name: Route stand-in TCP and UDP through a local ssserver
         shell: pwsh
-        run: ./scripts/windows-e2e.ps1 -Archive (Get-Item dist/relay-desk-*.zip).FullName
+        run: ./scripts/windows-e2e.ps1 -Archive (Get-Item dist/relay-desk-*.zip).FullName -WorkDirectory "$env:RUNNER_TEMP/relay-desk-e2e"
 
   publish:
     name: Publish the release

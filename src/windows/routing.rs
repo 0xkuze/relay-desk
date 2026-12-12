@@ -164,8 +164,11 @@ mod tests {
             b"voice",
         )
         .unwrap();
-        assert_eq!(&packet[2..4], &33u16.to_be_bytes());
-        assert_eq!(&packet[24..26], &13u16.to_be_bytes());
+        let header = [
+            0x45, 0, 0, 33, 0, 0, 0x40, 0, 64, UDP, 0, 0, 66, 22, 196, 10, 10, 0, 0, 2, 0xc3, 0x54,
+            0xef, 0x32, 0, 13, 0, 0,
+        ];
+        assert_eq!(packet[..28], header);
         let endpoints = parse(&packet).unwrap();
         assert_eq!(
             (endpoints.protocol, endpoints.source, endpoints.destination),
@@ -204,6 +207,7 @@ mod tests {
             selected
         ));
         assert!(!is_discord_image(r"C:\Tools\Discord.exe", selected));
+        assert!(!is_discord_image(selected, "Discord.exe"));
 
         let phoenix = r"C:\Users\Ana\AppData\Local\DiscordPhoenix\app\Discord.exe";
         assert!(is_discord_image(phoenix, phoenix));

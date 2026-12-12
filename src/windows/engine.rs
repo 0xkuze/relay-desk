@@ -223,6 +223,7 @@ impl Engine {
         {
             let mut flows = lock(&self.tcp_flows);
             if routing::is_connection_start(packet, endpoints) || !flows.contains_key(&port) {
+                eprintln!("Routing Discord TCP {} -> {}", flow.local, flow.remote);
                 flows.insert(port, flow);
             }
         }
@@ -297,6 +298,10 @@ async fn relay_tcp(
     loop {
         let (client, peer) = listener.accept().await.context("The TCP relay stopped")?;
         let Some(flow) = lock(&engine.tcp_flows).get(&peer.port()).copied() else {
+            eprintln!(
+                "TCP relay: no Discord connection from local port {}",
+                peer.port()
+            );
             continue;
         };
         tokio::spawn(relay_connection(
@@ -318,13 +323,19 @@ async fn relay_connection(
     options: Arc<ConnectOpts>,
 ) {
     let _ = client.set_nodelay(true);
-    let Ok(mut upstream) =
+    let upstream =
         ProxyClientStream::connect_with_opts(context, &server, SocketAddr::V4(remote), &options)
-            .await
-    else {
-        return;
+            .await;
+    let mut upstream = match upstream {
+        Ok(upstream) => upstream,
+        Err(error) => {
+            eprintln!("TCP relay to {remote}: could not reach the VPS: {error}");
+            return;
+        }
     };
-    let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+    if let Err(error) = tokio::io::copy_bidirectional(&mut client, &mut upstream).await {
+        eprintln!("TCP relay to {remote}: {error}");
+    }
 }
 
 struct UdpSession {
@@ -347,11 +358,19 @@ async fn relay_udp(
             .is_some_and(|session| !session.replies.is_finished());
         if !is_open {
             // Without a session the datagram is dropped, never sent direct.
-            let Ok(session) = open_udp_session(&engine, &context, &server, datagram.flow).await
-            else {
-                continue;
+            match open_udp_session(&engine, &context, &server, datagram.flow).await {
+                Ok(session) => {
+                    eprintln!(
+                        "Routing Discord UDP {} -> {}",
+                        datagram.flow.local, datagram.flow.remote
+                    );
+                    sessions.insert(port, session)
+                }
+                Err(error) => {
+                    eprintln!("UDP relay from local port {port}: {error:#}");
+                    continue;
+                }
             };
-            sessions.insert(port, session);
         }
         let session = sessions
             .get_mut(&port)
