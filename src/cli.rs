@@ -71,9 +71,7 @@ fn relay_command(port: u16, key: &str) -> String {
 
 /// Port and key for a relay the user installs on any VPS by pasting the command in its web console.
 pub fn new_relay_command() -> Result<()> {
-    let mut bytes = [0u8; 2];
-    getrandom::fill(&mut bytes).map_err(|error| anyhow::anyhow!("Could not generate a port: {error}"))?;
-    let port = 20000 + u16::from_le_bytes(bytes) % 40000;
+    let port = digitalocean::random_port()?;
     let key = crate::config::new_password()?;
     println!("{}", json!({"port": port, "key": key, "command": relay_command(port, &key)}));
     Ok(())

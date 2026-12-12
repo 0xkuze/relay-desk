@@ -211,7 +211,7 @@ pub fn plans(token: &str) -> Result<Vec<Plan>> {
         .collect())
 }
 
-fn random_port() -> Result<u16> {
+pub fn random_port() -> Result<u16> {
     let offset = getrandom::u32().context("Could not generate a port.")? % 40000;
     Ok(20000 + offset as u16)
 }
