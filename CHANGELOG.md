@@ -8,7 +8,8 @@
 - Shadowsocks 2022 relay with key-only access; the server refuses private and metadata destinations. `client.json` and the source IP allowlist are gone.
 - Windows: bundled WinDivert engine routes only Discord's traffic; ProxiFyre is no longer needed. The app lives in the tray.
 - Linux: the relay runs inside Relay Desk with cgroup v2 and nftables; sing-box and slirp4netns are no longer needed.
-- macOS: native menu bar app for setup and diagnostics. Routing awaits a signed network extension.
+- macOS: native menu bar app for setup and diagnostics.
+- macOS: routing beta. The menu bar switch reopens Discord through the relay using the pf firewall and a utun device; it asks for an administrator password. Connections can bypass the relay when VPN software is installed.
 - Removed the Node relay tools.
 
 ## 0.1.1

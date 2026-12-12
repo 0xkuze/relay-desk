@@ -32,7 +32,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-# shortcut: ad-hoc signature until there is a Developer ID; the network extension will need the real one.
+# shortcut: ad-hoc signature until there is a Developer ID; exact per-app routing (a network extension) needs the real one.
 codesign --force -s - "$app/Contents/MacOS/relay-desk"
 codesign --force -s - "$app"
 echo "$app"

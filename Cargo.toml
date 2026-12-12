@@ -30,6 +30,10 @@ windows-sys = { version = "0.61", features = [
 [target.'cfg(target_os = "linux")'.dependencies]
 shadowsocks-service = { version = "=1.25.0", default-features = false, features = ["local-redir"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+shadowsocks-service = { version = "=1.25.0", default-features = false, features = ["local-tun"] }
+libc = "0.2"
+
 [profile.release]
 strip = "debuginfo"
 panic = "abort"

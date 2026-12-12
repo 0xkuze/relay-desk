@@ -10,12 +10,11 @@ struct PopoverView: View {
             HStack {
                 Text("Relay Desk").font(.headline)
                 Spacer()
-                // shortcut: routing needs the signed Network Extension; until then the switch stays off and says why.
-                Toggle("Route Discord", isOn: .constant(false))
+                Toggle("Route Discord", isOn: Binding(get: { model.routing == .on }, set: model.setRouting))
                     .toggleStyle(.switch)
                     .labelsHidden()
-                    .disabled(true)
-                    .help("Routing on macOS needs the signed network extension (coming soon)")
+                    .disabled(model.link == nil || !model.isDiscordInstalled || model.routing == .stopping)
+                    .help("Reopens Discord through your relay. macOS asks for your password.")
             }
             status
             if model.link != nil {
@@ -42,12 +41,20 @@ struct PopoverView: View {
             Label("Set up your relay to start", systemImage: "exclamationmark.circle")
                 .foregroundStyle(.secondary)
             Button("Set Up Relay...") { show("wizard") }
+        } else if let failure = model.routingError {
+            routingLabel(failure, icon: "exclamationmark.triangle", color: .red)
+        } else if model.routing == .on {
+            routingLabel("Discord goes through your relay. Quit Discord to stop.", icon: "checkmark.shield", color: .green)
         } else {
-            Label("Routing on macOS needs the signed network extension (coming soon)", systemImage: "puzzlepiece.extension")
-                .font(.callout)
-                .foregroundStyle(.orange)
-                .fixedSize(horizontal: false, vertical: true)
+            routingLabel("Turn on to reopen Discord through your relay (beta)", icon: "arrow.triangle.branch", color: .secondary)
         }
+    }
+
+    private func routingLabel(_ text: String, icon: String, color: Color) -> some View {
+        Label(text, systemImage: icon)
+            .font(.callout)
+            .foregroundStyle(color)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var serverCard: some View {

@@ -209,6 +209,16 @@ impl Settings {
         Ok(())
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn tun_json(&self, name: &str, address: &str, peer: &str) -> String {
+        serde_json::json!({
+            "server": self.server, "server_port": self.server_port, "password": self.password,
+            "method": METHOD, "mode": "tcp_and_udp", "no_delay": true,
+            "locals": [{"protocol":"tun","mode":"tcp_and_udp","tun_interface_name":name,
+                "tun_interface_address":format!("{address}/30"),"tun_interface_destination":format!("{peer}/32")}]
+        }).to_string()
+    }
+
     #[cfg(target_os = "linux")]
     pub fn redir_json(&self, local_port: u16) -> String {
         serde_json::json!({

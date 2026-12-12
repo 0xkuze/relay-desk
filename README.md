@@ -14,7 +14,7 @@ Choose the archive for your operating system and processor. `SHA256SUMS.txt` con
 | --- | --- | --- | --- |
 | Windows 11 | `x86_64-pc-windows-msvc.zip` | `aarch64-pc-windows-msvc.zip` | Includes the signed WinDivert 2.2.2 driver. x64 only: WinDivert has no ARM64 driver, so the ARM64 build provides the interface only. |
 | Linux | `x86_64-unknown-linux-gnu.tar.gz` | `aarch64-unknown-linux-gnu.tar.gz` | Kernel features only (cgroup v2, nftables, policy routing). Built on Ubuntu 24.04. |
-| macOS | `x86_64-apple-darwin.tar.gz` | `aarch64-apple-darwin.tar.gz` | Setup and diagnostics. Routing needs a signed network extension and is not available yet. |
+| macOS | `x86_64-apple-darwin.tar.gz` | `aarch64-apple-darwin.tar.gz` | Routing is a beta: it asks for an administrator password and can miss connections when VPN software is installed. |
 
 ## Setup
 
@@ -38,7 +38,15 @@ Your system needs Linux 5.14 or later with cgroup v2 (the default on current dis
 
 ### macOS
 
-The menu bar app sets up the relay (DigitalOcean, another VPS or a link), stores the link in your Keychain and runs diagnostics. Routing Discord on macOS needs a network extension signed with an Apple Developer ID and is not available yet.
+The menu bar app sets up the relay (DigitalOcean, another VPS or a link), stores the link in your Keychain and runs diagnostics.
+
+Routing is a beta. The switch in the menu bar reopens Discord through the relay: macOS asks for an administrator password, Discord's traffic goes through the relay while it stays open, and quitting Discord restores everything. It uses only what macOS ships (the pf firewall and a utun device), with these limits:
+
+- If VPN software is installed (Tailscale, WARP, ExpressVPN and similar), macOS sometimes does not tell the firewall which app owns a connection, and that connection goes out directly instead of through the relay.
+- It refuses to start while another VPN carries your traffic. Disconnect it first.
+- If Discord updates and restarts itself, turn the switch on again.
+
+Exact per-app routing needs a network extension signed with an Apple Developer ID.
 
 ## Running the server yourself
 

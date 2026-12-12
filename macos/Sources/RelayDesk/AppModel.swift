@@ -7,6 +7,10 @@ enum WizardStep {
     case choose, doSignIn, doServers, doPlan, doCreating, otherVPS, pasteLink, verifying, connected
 }
 
+enum RoutingState {
+    case off, on, stopping
+}
+
 enum Provider: String {
     case digitalOcean, otherVPS, link
 }
@@ -250,11 +254,51 @@ final class AppModel {
         }
     }
 
-    var isDiscordInstalled: Bool {
-        NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.hnc.Discord") != nil
+    private var discordApp: URL? {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: Routing.discordID)
     }
 
+    var isDiscordInstalled: Bool { discordApp != nil }
+
     var isDiscordRunning: Bool {
-        !NSRunningApplication.runningApplications(withBundleIdentifier: "com.hnc.Discord").isEmpty
+        !NSRunningApplication.runningApplications(withBundleIdentifier: Routing.discordID).isEmpty
+    }
+
+    // MARK: Routing
+
+    var routing = RoutingState.off
+    var routingError: String?
+
+    /// Turning it on reopens Discord through the relay. Turning it off closes Discord; the helper
+    /// then restores the firewall and the switch can be used again.
+    func setRouting(_ isOn: Bool) {
+        if Fixtures.isEnabled {
+            routing = isOn ? .on : .off
+            return
+        }
+        guard isOn else {
+            routing = .stopping
+            // Repeats because Discord may only open after a password prompt that was still on screen.
+            Task {
+                while routing == .stopping {
+                    await Routing.quitDiscord()
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
+            return
+        }
+        guard let link, let discord = discordApp.flatMap({ Bundle(url: $0)?.executableURL }) else { return }
+        routing = .on
+        routingError = nil
+        Task {
+            do {
+                await Routing.quitDiscord()
+                try await Routing.run(link: link, discord: discord)
+            } catch {
+                let wasStoppedByUser = routing == .stopping
+                if !wasStoppedByUser { routingError = error.localizedDescription }
+            }
+            routing = .off
+        }
     }
 }
