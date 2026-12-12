@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- First-run wizard: create a DigitalOcean relay from the app (browser sign-in, region by latency, plan), install the relay on any VPS with one pasted command, or paste an `ss://` link. Settings can remove the DigitalOcean server.
+- Built-in TCP and UDP diagnostics through the relay, from the app or `relay-desk --doctor <link>`.
+- Shadowsocks 2022 relay with key-only access; the server refuses private and metadata destinations. `client.json` and the source IP allowlist are gone.
+- Windows: bundled WinDivert engine routes only Discord's traffic; ProxiFyre is no longer needed. The app lives in the tray.
+- Linux: the relay runs inside Relay Desk with cgroup v2 and nftables; sing-box and slirp4netns are no longer needed.
+- macOS: native menu bar app for setup and diagnostics. Routing awaits a signed network extension.
+- Removed the Node relay tools.
+
 ## 0.1.1
 
 - Use English throughout the desktop interface, command-line tools, diagnostics, and documentation.
