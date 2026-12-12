@@ -98,9 +98,14 @@ fn receive_code(listener: &TcpListener, state: &str) -> Result<String> {
     // A user who closes the browser tab must not leave the sign-in waiting forever.
     listener.set_nonblocking(true)?;
     let deadline = Instant::now() + Duration::from_secs(300);
-    let mut stream = loop {
+    let (mut stream, request_line) = loop {
         match listener.accept() {
-            Ok((stream, _)) => break stream,
+            Ok((stream, _)) => {
+                // Browsers open spare connections that never send a request; skip them.
+                if let Some(request_line) = read_callback_request(&stream) {
+                    break (stream, request_line);
+                }
+            }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 ensure!(Instant::now() < deadline, "DigitalOcean sign-in timed out. Try again.");
                 thread::sleep(Duration::from_millis(200));
@@ -108,9 +113,6 @@ fn receive_code(listener: &TcpListener, state: &str) -> Result<String> {
             Err(error) => return Err(error.into()),
         }
     };
-    stream.set_nonblocking(false)?;
-    let mut request_line = String::new();
-    BufReader::new(&stream).read_line(&mut request_line)?;
     let query = request_line
         .split_whitespace()
         .nth(1)
@@ -135,6 +137,14 @@ fn receive_code(listener: &TcpListener, state: &str) -> Result<String> {
     )?;
     ensure!(accepted, "DigitalOcean did not authorize Relay Desk.");
     param("code").context("DigitalOcean did not return a code.")
+}
+
+fn read_callback_request(stream: &TcpStream) -> Option<String> {
+    stream.set_nonblocking(false).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+    let mut request_line = String::new();
+    BufReader::new(stream).read_line(&mut request_line).ok()?;
+    request_line.starts_with("GET /callback?").then_some(request_line)
 }
 
 /// Signs in through the browser with PKCE and returns a one-hour access token. Nothing is stored.
@@ -259,6 +269,18 @@ pub fn create(token: &str, region: &str, plan: &str, progress: &mut dyn FnMut(&s
         }),
     )?;
     let id = created["droplet"]["id"].as_u64().context("DigitalOcean did not return the server.")?;
+    match open_and_wait(token, id, port, progress) {
+        Ok(host) => Ok(Server { host, port, password }),
+        Err(error) => {
+            // A failed setup must not leave a billed server the app no longer knows about.
+            remove_droplet(token, id).context("Delete the server from your DigitalOcean account.")?;
+            Err(error)
+        }
+    }
+}
+
+/// Opens the relay port in a firewall and waits until the relay accepts connections.
+fn open_and_wait(token: &str, id: u64, port: u16, progress: &mut dyn FnMut(&str)) -> Result<Ipv4Addr> {
     progress("Opening the relay port");
     let any = json!({"addresses": ["0.0.0.0/0", "::/0"]});
     post(
@@ -294,15 +316,25 @@ pub fn create(token: &str, region: &str, plan: &str, progress: &mut dyn FnMut(&s
         ensure!(Instant::now() < deadline, "The relay did not start in 10 minutes.");
         thread::sleep(Duration::from_secs(3));
     }
-    Ok(Server { host, port, password })
+    Ok(host)
 }
 
 /// Deletes every droplet and firewall Relay Desk created on this account.
 pub fn remove_all(token: &str) -> Result<()> {
     delete(token, &format!("/droplets?tag_name={TAG}"))?;
+    delete_firewalls(token, |name| name.starts_with("relay-desk-"))
+}
+
+fn remove_droplet(token: &str, id: u64) -> Result<()> {
+    delete(token, &format!("/droplets/{id}"))?;
+    let own = format!("relay-desk-{id}");
+    delete_firewalls(token, |name| name == own)
+}
+
+fn delete_firewalls(token: &str, matches: impl Fn(&str) -> bool) -> Result<()> {
     let firewalls = get(token, "/firewalls?per_page=200")?;
     for firewall in firewalls["firewalls"].as_array().into_iter().flatten() {
-        if firewall["name"].as_str().is_some_and(|name| name.starts_with("relay-desk-")) {
+        if firewall["name"].as_str().is_some_and(&matches) {
             delete(token, &format!("/firewalls/{}", firewall["id"].as_str().unwrap_or_default()))?;
         }
     }
@@ -335,6 +367,9 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let request = format!("GET /callback?{query} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
         let browser = thread::spawn(move || {
+            drop(TcpStream::connect(address).unwrap());
+            let mut favicon = TcpStream::connect(address).unwrap();
+            favicon.write_all(b"GET /favicon.ico HTTP/1.1\r\n\r\n").unwrap();
             let mut stream = TcpStream::connect(address).unwrap();
             stream.write_all(request.as_bytes()).unwrap();
             let mut page = String::new();
