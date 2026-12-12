@@ -1,6 +1,6 @@
 # Relay Desk
 
-Relay Desk routes Phoenix or Discord TCP and UDP traffic through your own VPS. Use it to try a different network route when voice calls, video, or screen sharing fail. On Windows, it targets the selected client executable. On Linux, it launches the client in an isolated network session. Other apps keep their usual connection. The native desktop interface is written in Rust with [Rune](https://github.com/anomalyco/rune) and takes its visual cues from [shadcn/ui](https://ui.shadcn.com/).
+Relay Desk routes Phoenix or Discord TCP and UDP traffic through your own VPS. Use it to try a different network route when voice calls, video, or screen sharing fail. On Windows, it targets the selected client executable. On Linux, it launches the client so that only its traffic goes through the relay. Other apps keep their usual connection. The native desktop interface is written in Rust with [Rune](https://github.com/anomalyco/rune) and takes its visual cues from [shadcn/ui](https://ui.shadcn.com/).
 
 ## Downloads
 
@@ -11,7 +11,7 @@ Choose the archive for your operating system and processor. `SHA256SUMS.txt` con
 | Operating system | 64-bit Intel or AMD | 64-bit ARM | Routing support |
 | --- | --- | --- | --- |
 | Windows 11 | `x86_64-pc-windows-msvc.zip` | `aarch64-pc-windows-msvc.zip` | Requires the ProxiFyre driver. Routing has been tested on x64. ARM64 driver compatibility still needs verification. |
-| Linux | `x86_64-unknown-linux-gnu.tar.gz` | `aarch64-unknown-linux-gnu.tar.gz` | Uses a network namespace. Binaries are built on Ubuntu 24.04 and require compatible libraries. |
+| Linux | `x86_64-unknown-linux-gnu.tar.gz` | `aarch64-unknown-linux-gnu.tar.gz` | Uses only kernel features (nftables, policy routing, cgroup v2). Binaries are built on Ubuntu 24.04 and require compatible libraries. |
 | macOS | `x86_64-apple-darwin.tar.gz` | `aarch64-apple-darwin.tar.gz` | The macOS binary provides the native interface. Routing Discord requires the Linux build in a VM. |
 
 ## Setup
@@ -30,7 +30,7 @@ If your public IPv4 address changes and the VPS filters access by IP, follow the
 
 ### Linux
 
-Install `iproute2`, `nftables`, `slirp4netns`, `sing-box` 1.14.5, and `pkexec`. Your system also needs `/dev/net/tun` and the `libxkbcommon` and `libwayland-client` desktop libraries. Quit any running Discord instance and click **Open isolated Discord**. The launcher creates a separate network session and runs the client under your regular desktop account. Your system may ask for authorization. Launch the client from Relay Desk whenever you want to use the VPS.
+No extra apps are needed: the relay runs inside Relay Desk. Your system needs `iproute2`, `nftables`, `pkexec`, cgroup v2 (the default on current distributions), and the `libxkbcommon` and `libwayland-client` desktop libraries. Quit any running Discord instance and click **Open isolated Discord**. Relay Desk runs the client under your regular desktop account and sends its TCP and UDP traffic through the VPS. If the relay stops, Discord loses its connection instead of falling back to your own; closing Discord removes every network rule Relay Desk added. Your system may ask for authorization. Launch the client from Relay Desk whenever you want to use the VPS.
 
 ### macOS
 
