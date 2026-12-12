@@ -338,8 +338,11 @@ fn open_and_wait(token: &str, id: u64, port: u16, progress: &mut dyn FnMut(&str)
 
 /// The account's droplets with a public IPv4 address.
 pub fn droplets(token: &str) -> Result<Vec<Droplet>> {
-    let body = get(token, "/droplets?per_page=200")?;
-    Ok(body["droplets"]
+    Ok(parse_droplets(&get(token, "/droplets?per_page=200")?))
+}
+
+fn parse_droplets(body: &Value) -> Vec<Droplet> {
+    body["droplets"]
         .as_array()
         .into_iter()
         .flatten()
@@ -351,7 +354,7 @@ pub fn droplets(token: &str) -> Result<Vec<Droplet>> {
                 ip: public_ipv4(droplet)?,
             })
         })
-        .collect())
+        .collect()
 }
 
 /// Opens the relay port on a droplet the user already has, before they paste the install command.
@@ -425,6 +428,21 @@ mod tests {
         assert!(is_behind_firewall(&firewalls(json!({"droplet_ids": [], "tags": ["web"]})), &droplet));
         assert!(!is_behind_firewall(&firewalls(json!({"droplet_ids": [8], "tags": ["db"]})), &droplet));
         assert!(!is_behind_firewall(&json!({"firewalls": []}), &droplet));
+    }
+
+    #[test]
+    fn droplets_list_only_servers_reachable_on_a_public_ipv4() {
+        let public = json!({"type": "public", "ip_address": "159.203.10.20"});
+        let private = json!({"type": "private", "ip_address": "10.10.0.5"});
+        let body = json!({"droplets": [
+            {"id": 7, "name": "web-app", "region": {"name": "New York 1"}, "networks": {"v4": [private, public]}},
+            {"id": 8, "name": "private-only", "region": {"name": "London 1"}, "networks": {"v4": [private]}},
+        ]});
+        let droplets = parse_droplets(&body);
+        assert_eq!(droplets.len(), 1);
+        let droplet = &droplets[0];
+        assert_eq!((droplet.id, droplet.name.as_str(), droplet.region.as_str()), (7, "web-app", "New York 1"));
+        assert_eq!(droplet.ip, Ipv4Addr::new(159, 203, 10, 20));
     }
 
     #[test]
