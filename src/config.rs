@@ -61,7 +61,10 @@ impl Server {
     }
 }
 
-const INSTALL_URL: &str = "https://raw.githubusercontent.com/0xkuze/relay-desk/main/server/install.sh";
+// Pinned to the commit of the current server/install.sh, so the pasted command works before a merge and
+// always runs the reviewed script. Update the commit whenever the script changes.
+const INSTALL_URL: &str =
+    "https://raw.githubusercontent.com/0xkuze/relay-desk/e4392005951c9d7c360241fb0d2d24d92da322e5/server/install.sh";
 
 /// The shell command that installs the relay on any VPS; the key is Base64, so it needs no quoting.
 pub fn install_command(port: u16, key: &str) -> String {
