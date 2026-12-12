@@ -29,8 +29,15 @@ const TUN: &str = "utun244";
 // Addresses from the benchmarking range, which no real host uses.
 const TUN_ADDRESS: &str = "198.18.52.1";
 const TUN_PEER: &str = "198.18.52.2";
+const TUN_VPN_PEER: &str = "198.18.52.6";
+/// discord.com: its route tells whether a VPN carries Discord's traffic.
+const DISCORD_ADDRESS: &str = "162.159.128.233";
 /// Only Discord runs under this group id, so pf can tell its packets apart. The id needs no group record.
 const ROUTED_GID: u32 = 5244;
+/// The app creates this file next to the hand-over file when the user turns routing off.
+const STOP_FILE: &str = "relay-desk.stop";
+/// Discord took nine seconds to come back after an update.
+const RESTART_WAIT_SECS: u32 = 20;
 
 struct DesktopUser<'a> {
     name: &'a str,
@@ -44,43 +51,58 @@ pub fn launch(path: &Path, name: &str, home: &str) -> Result<()> {
     fs::remove_file(path)?;
     let settings = Settings::import(&prefs)?;
     ensure!(!is_discord_running(), "Discord is already open through Relay Desk. Close it and try again.");
-    ensure!(
-        !is_vpn_route(&output("route", &["-n", "get", "1.1.1.1"])?),
-        "Disconnect your VPN first: Relay Desk cannot route Discord while another VPN carries your traffic."
-    );
     remove_routing(None);
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let mut token = None;
-    let result = runtime.block_on(route_discord(&settings, &DesktopUser { name, home }, &mut token));
+    let stop = path.with_file_name(STOP_FILE);
+    let result = runtime.block_on(route_discord(&settings, &DesktopUser { name, home }, &stop, &mut token));
     remove_routing(token.as_deref());
     result
 }
 
-async fn route_discord(settings: &Settings, user: &DesktopUser<'_>, token: &mut Option<String>) -> Result<()> {
+async fn route_discord(settings: &Settings, user: &DesktopUser<'_>, stop: &Path, token: &mut Option<String>) -> Result<()> {
     let config = Config::load_from_json_str(&settings.tun_json(TUN, TUN_ADDRESS, TUN_PEER), ConfigType::Local)?;
     config.check_integrity()?;
     let relay = Server::new(config)
         .await
         .context("Could not start the relay. Is another Relay Desk session running?")?;
+    share_vpn_address()?;
     *token = Some(install_routing(&pf_rules(&settings.server.to_string()))?);
-    let discord = spawn_discord(&settings.discord, user)?;
     let mut terminate = signal(SignalKind::terminate())?;
     tokio::select! {
         result = relay.run() => bail!("The relay stopped ({result:?}), so Discord was closed."),
-        result = wait_for_discord(discord) => result,
+        result = keep_discord_routed(&settings.discord, user, stop) => result,
         _ = terminate.recv() => Ok(()),
         _ = tokio::signal::ctrl_c() => Ok(()),
     }
 }
 
-/// The relay device's replies reach Discord only when its packets were leaving through a physical
-/// interface: macOS drops packets addressed to a VPN interface that arrive on another one.
-fn is_vpn_route(route: &str) -> bool {
-    let tunnels = ["utun", "ipsec", "ppp"];
+/// A VPN such as WARP makes its own address the source of Discord's packets, and macOS drops the
+/// relay's replies to that address unless the interface they arrive on has it too. So the relay
+/// device takes the same address.
+fn share_vpn_address() -> Result<()> {
+    let route = output("route", &["-n", "get", DISCORD_ADDRESS])?;
+    let Some(vpn) = vpn_interface(&route) else {
+        return Ok(());
+    };
+    let addresses = output("ifconfig", &[vpn])?;
+    let Some(address) = ipv4_address(&addresses) else {
+        return Ok(());
+    };
+    output("ifconfig", &[TUN, "alias", address, TUN_VPN_PEER, "netmask", "255.255.255.255"])?;
+    Ok(())
+}
+
+/// The interface of a `route get` report, when it is one of the kinds macOS applies that check to.
+fn vpn_interface(route: &str) -> Option<&str> {
     route
         .lines()
         .filter_map(|line| line.trim().strip_prefix("interface: "))
-        .any(|interface| tunnels.iter().any(|tunnel| interface.starts_with(tunnel)))
+        .find(|interface| interface.starts_with("utun") || interface.starts_with("ipsec"))
+}
+
+fn ipv4_address(ifconfig: &str) -> Option<&str> {
+    ifconfig.lines().find_map(|line| line.trim().strip_prefix("inet ")?.split(' ').next())
 }
 
 /// Discord's public IPv4 goes into the relay device; LAN and the relay server stay direct. Its IPv6
@@ -132,6 +154,43 @@ fn remove_routing(token: Option<&str>) {
     if let Some(token) = token {
         let _ = Command::new("pfctl").args(["-X", token]).output();
     }
+}
+
+/// Returns when the user closes Discord. After an update Discord restarts itself through macOS,
+/// outside the routed group, so that copy is closed and Discord opens under the relay again.
+async fn keep_discord_routed(discord: &Path, user: &DesktopUser<'_>, stop: &Path) -> Result<()> {
+    loop {
+        wait_for_discord(spawn_discord(discord, user)?).await?;
+        if !closed_unrouted_restart(discord, user, stop).await {
+            return Ok(());
+        }
+    }
+}
+
+/// True when Discord came back by itself and was closed again; false when it stayed closed.
+async fn closed_unrouted_restart(discord: &Path, user: &DesktopUser<'_>, stop: &Path) -> bool {
+    // Discord runs from /Applications or from its own versioned copy, under the same process name.
+    let Some(name) = discord.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let unrouted_copies = ["-U", user.name, "-x", name];
+    for _ in 0..RESTART_WAIT_SECS {
+        if stop.exists() {
+            return false;
+        }
+        if finds_process(&unrouted_copies) {
+            let _ = Command::new("pkill").args(unrouted_copies).output();
+            for _ in 0..10 {
+                if !finds_process(&unrouted_copies) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            return true;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    false
 }
 
 fn spawn_discord(discord: &Path, user: &DesktopUser) -> Result<Child> {
@@ -206,7 +265,11 @@ async fn wait_for_discord(mut discord: Child) -> Result<()> {
 }
 
 fn is_discord_running() -> bool {
-    Command::new("pgrep").args(["-G", &ROUTED_GID.to_string()]).output().is_ok_and(|found| found.status.success())
+    finds_process(&["-G", &ROUTED_GID.to_string()])
+}
+
+fn finds_process(pgrep_args: &[&str]) -> bool {
+    Command::new("pgrep").args(pgrep_args).output().is_ok_and(|found| found.status.success())
 }
 
 fn output(program: &str, args: &[&str]) -> Result<String> {
@@ -261,11 +324,17 @@ mod tests {
     }
 
     #[test]
-    fn only_tunnel_interfaces_count_as_a_vpn_route() {
-        assert!(is_vpn_route("   route to: 1.1.1.1\n  interface: utun5\n"));
-        assert!(is_vpn_route("  interface: ipsec0\n"));
-        assert!(is_vpn_route("  interface: ppp0\n"));
-        assert!(!is_vpn_route("    gateway: 192.168.3.1\n  interface: en0\n      flags: <UP>\n"));
-        assert!(!is_vpn_route("destination: utun5\n"));
+    fn only_tunnel_interfaces_count_as_a_vpn() {
+        assert_eq!(vpn_interface("   route to: 162.159.128.233\n  interface: utun5\n      flags: <UP>\n"), Some("utun5"));
+        assert_eq!(vpn_interface("  interface: ipsec0\n"), Some("ipsec0"));
+        assert_eq!(vpn_interface("    gateway: 192.168.3.1\n  interface: en0\n"), None);
+        assert_eq!(vpn_interface("destination: utun5\n"), None);
+    }
+
+    #[test]
+    fn ipv4_address_is_the_first_one_the_interface_lists() {
+        let warp = "utun5: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1280\n\tinet6 fe80::1%utun5 prefixlen 64\n\tinet 172.16.0.2 --> 172.16.0.2 netmask 0xffffffff\n";
+        assert_eq!(ipv4_address(warp), Some("172.16.0.2"));
+        assert_eq!(ipv4_address("utun3: flags=8051<UP> mtu 1380\n\tinet6 fe80::2%utun3 prefixlen 64\n"), None);
     }
 }

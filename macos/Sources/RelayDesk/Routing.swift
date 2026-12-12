@@ -5,6 +5,8 @@ import Foundation
 /// device, so macOS asks for an administrator password; the helper restores both when Discord closes.
 enum Routing {
     static let discordID = "com.hnc.Discord"
+    /// The helper looks for this file next to the hand-over file to tell a user stop from Discord restarting itself.
+    private static let stopFile = FileManager.default.temporaryDirectory.appendingPathComponent("relay-desk.stop")
 
     private struct HandOver: Encodable {
         var link: String
@@ -24,6 +26,7 @@ enum Routing {
             throw HelperError(errorDescription: "Could not prepare the relay settings.")
         }
         defer { try? FileManager.default.removeItem(at: handOver) }
+        try? FileManager.default.removeItem(at: stopFile)
 
         // The values travel as arguments, so nothing in them is read as AppleScript or shell.
         let script = [
@@ -55,6 +58,11 @@ enum Routing {
         let text = failure.trimmingCharacters(in: .whitespacesAndNewlines)
         let message = text.components(separatedBy: "execution error: ").last ?? text
         return message.replacingOccurrences(of: #" \(-?\d+\)$"#, with: "", options: .regularExpression)
+    }
+
+    @MainActor static func stop() async {
+        FileManager.default.createFile(atPath: stopFile.path, contents: nil)
+        await quitDiscord()
     }
 
     /// Discord keeps one instance, so the regular one has to close before the routed one opens.

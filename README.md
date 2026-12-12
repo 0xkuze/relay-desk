@@ -43,8 +43,7 @@ The menu bar app sets up the relay (DigitalOcean, another VPS or a link), stores
 Routing is a beta. The switch in the menu bar reopens Discord through the relay: macOS asks for an administrator password, Discord's traffic goes through the relay while it stays open, and quitting Discord restores everything. It uses only what macOS ships (the pf firewall and a utun device), with these limits:
 
 - If VPN software is installed (Tailscale, WARP, ExpressVPN and similar), macOS sometimes does not tell the firewall which app owns a connection, and that connection goes out directly instead of through the relay.
-- It refuses to start while another VPN carries your traffic. Disconnect it first.
-- If Discord updates and restarts itself, turn the switch on again.
+- It works with WARP and similar VPNs connected. If a VPN connects or disconnects while Discord is routed, turn the switch off and on again.
 
 Exact per-app routing needs a network extension signed with an Apple Developer ID.
 

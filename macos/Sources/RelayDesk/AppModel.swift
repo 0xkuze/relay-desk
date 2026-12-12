@@ -281,7 +281,7 @@ final class AppModel {
             // Repeats because Discord may only open after a password prompt that was still on screen.
             Task {
                 while routing == .stopping {
-                    await Routing.quitDiscord()
+                    await Routing.stop()
                     try? await Task.sleep(for: .seconds(1))
                 }
             }
