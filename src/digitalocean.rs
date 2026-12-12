@@ -17,7 +17,9 @@ use std::{
 const API: &str = "https://api.digitalocean.com/v2";
 const OAUTH: &str = "https://cloud.digitalocean.com/v1/oauth";
 // Public PKCE client registered once through DigitalOcean's dynamic client registration; it has no secret.
-const CLIENT_ID: &str = "adfd7b20345fb72efbf79f4b155d8d96a716b36cf64e318125d608856ad52587";
+const CLIENT_ID: &str = "8220634ebafb15117d178889f6932f45007bc28da3fa2e129337bc1c6efaebac";
+// DigitalOcean redirects to the registered callback exactly, port included, so the port is fixed.
+const CALLBACK_PORT: u16 = 47615;
 const INSTALL_SCRIPT: &str = include_str!("../server/install.sh");
 const TAG: &str = "relay-desk";
 pub const PLANS: [&str; 2] = ["s-1vcpu-512mb-10gb", "s-1vcpu-1gb"];
@@ -149,8 +151,10 @@ fn read_callback_request(stream: &TcpStream) -> Option<String> {
 
 /// Signs in through the browser with PKCE and returns a one-hour access token. Nothing is stored.
 pub fn sign_in() -> Result<String> {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-    let redirect = format!("http://127.0.0.1:{}/callback", listener.local_addr()?.port());
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, CALLBACK_PORT)).with_context(|| {
+        format!("Port {CALLBACK_PORT} is busy. Close any other DigitalOcean sign-in and try again.")
+    })?;
+    let redirect = format!("http://127.0.0.1:{CALLBACK_PORT}/callback");
     let verifier = random_url_token()?;
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     let state = random_url_token()?;
