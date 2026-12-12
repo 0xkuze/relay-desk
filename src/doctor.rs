@@ -3,7 +3,7 @@
 use crate::config::Server;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use shadowsocks_service::shadowsocks::{
-    ProxyClientStream, ProxySocket, ServerConfig, config::ServerType, context::Context as SsContext,
+    ProxyClientStream, ProxySocket, ServerConfig, config::ServerType, context::{Context as SsContext, SharedContext},
     crypto::CipherKind, relay::Address, relay::udprelay::options::UdpSocketControlData,
 };
 use std::{
@@ -36,9 +36,22 @@ async fn check_relay(server: &Server) -> Result<Report> {
     )?;
 
     let started = Instant::now();
+    let egress_ip = check_tcp(&context, &config).await?;
+    let tcp_ms = started.elapsed().as_millis() as u32;
+    let started = Instant::now();
+    check_udp(context, &config).await?;
+    Ok(Report {
+        egress_ip,
+        tcp_ms,
+        udp_ms: started.elapsed().as_millis() as u32,
+    })
+}
+
+/// Fetches this client's public address through the relay, which is the relay's exit address.
+async fn check_tcp(context: &SharedContext, config: &ServerConfig) -> Result<Ipv4Addr> {
     let target = Address::DomainNameAddress("checkip.amazonaws.com".into(), 80);
     let response = tokio::time::timeout(Duration::from_secs(10), async {
-        let mut stream = ProxyClientStream::connect(context.clone(), &config, target)
+        let mut stream = ProxyClientStream::connect(context.clone(), config, target)
             .await
             .context("TCP through the relay failed")?;
         stream
@@ -53,18 +66,19 @@ async fn check_relay(server: &Server) -> Result<Report> {
     })
     .await
     .context("TCP through the relay did not answer in 10 seconds.")??;
-    let tcp_ms = started.elapsed().as_millis() as u32;
     let response = String::from_utf8_lossy(&response);
-    let egress_ip = response
+    response
         .rsplit("\r\n\r\n")
         .next()
         .unwrap_or_default()
         .trim()
         .parse()
-        .context("The relay returned an unexpected answer.")?;
+        .context("The relay returned an unexpected answer.")
+}
 
-    let started = Instant::now();
-    let socket = ProxySocket::connect(context, &config)
+/// Resolves a name through the relay over UDP, the transport Discord voice uses.
+async fn check_udp(context: SharedContext, config: &ServerConfig) -> Result<()> {
+    let socket = ProxySocket::connect(context, config)
         .await
         .map_err(|error| anyhow!("UDP through the relay failed: {error}"))?;
     let resolver = Address::SocketAddress(SocketAddr::from((Ipv4Addr::new(1, 1, 1, 1), 53)));
@@ -91,9 +105,5 @@ async fn check_relay(server: &Server) -> Result<Report> {
         length > DNS_QUERY.len() && reply[..2] == DNS_QUERY[..2],
         "The UDP answer through the relay was invalid."
     );
-    Ok(Report {
-        egress_ip,
-        tcp_ms,
-        udp_ms: started.elapsed().as_millis() as u32,
-    })
+    Ok(())
 }
