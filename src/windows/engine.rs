@@ -58,8 +58,9 @@ const PUBLIC_DESTINATION: &str = "(ip.DstAddr < 10.0.0.0 or ip.DstAddr > 10.255.
     and (ip.DstAddr < 172.16.0.0 or ip.DstAddr > 172.31.255.255) \
     and (ip.DstAddr < 192.168.0.0 or ip.DstAddr > 192.168.255.255) \
     and ip.DstAddr < 224.0.0.0";
+// Loopback events include the relay's own reflected connections, which reuse Discord's ports.
 const SOCKET_EVENTS: &str =
-    "(tcp or udp) and (event == BIND or event == CONNECT or event == CLOSE)";
+    "!loopback and (tcp or udp) and (event == BIND or event == CONNECT or event == CLOSE)";
 /// The largest UDP payload an IPv4 datagram can carry.
 const MAX_UDP_PAYLOAD: usize = 65_507;
 const UDP_SESSION_IDLE: Duration = Duration::from_secs(180);
