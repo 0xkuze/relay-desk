@@ -87,8 +87,12 @@ fn current_status() -> String {
 
 impl State {
     fn new(handle: AppHandle<State>) -> Self {
-        let prefs = config::read_preferences();
-        let discord = if prefs.discord.as_os_str().is_empty() { default_discord() } else { prefs.discord.clone() };
+        let mut prefs = config::read_preferences();
+        // Discord's updater deletes old app-* folders, so a saved path can disappear.
+        if !prefs.discord.is_file() {
+            prefs.discord = default_discord();
+        }
+        let discord = prefs.discord.clone();
         let configured = Settings::import(&prefs).is_ok();
         let mut state = Self {
             handle,
@@ -240,6 +244,11 @@ fn do_create(s: &mut State) {
         move |report| digitalocean::create(&token, &region, &plan, &mut |step| report(step.to_owned())),
         |s, server| {
             s.link.replace_text(server.link());
+            // The droplet is billed, so its link must survive closing the app before Finish.
+            if let Err(error) = config::save_preferences(&s.preferences()) {
+                s.error = format!("{error:#}");
+                return;
+            }
             go(s, Screen::Check);
             run_check(s);
         },
@@ -255,8 +264,18 @@ fn remove_server(s: &mut State) {
         |s, ()| {
             s.link.replace_text(String::new());
             go(s, Screen::Start);
+            if let Err(error) = forget_relay(s) {
+                s.error = format!("{error:#}");
+            }
         },
     );
+}
+
+fn forget_relay(s: &State) -> Result<()> {
+    config::save_preferences(&s.preferences())?;
+    #[cfg(windows)]
+    crate::windows::elevate("--remove-task", None)?;
+    Ok(())
 }
 
 fn open_discord_step(s: &mut State) {
@@ -291,9 +310,26 @@ fn apply_profile(s: &State) -> Result<()> {
     #[cfg(windows)]
     crate::windows::elevate("--setup", Some(&path))?;
     #[cfg(target_os = "linux")]
-    crate::linux::request_launch(&path)?;
+    report_launch_failure(s.handle.clone(), crate::linux::request_launch(&path)?);
     let _ = path;
     Ok(())
+}
+
+/// Shows why the root launcher stopped, such as a cancelled authorization or Discord already open.
+#[cfg(target_os = "linux")]
+fn report_launch_failure(handle: AppHandle<State>, launcher: std::process::Child) {
+    std::thread::spawn(move || {
+        let message = match launcher.wait_with_output() {
+            Ok(output) if output.status.success() => return,
+            Ok(output) => String::from_utf8_lossy(&output.stderr)
+                .lines()
+                .last()
+                .unwrap_or("Relay Desk could not open Discord.")
+                .to_owned(),
+            Err(error) => format!("Relay Desk could not open Discord: {error}"),
+        };
+        handle.update(move |s, _| s.error = message);
+    });
 }
 
 fn finish_setup(s: &mut State) {

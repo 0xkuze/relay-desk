@@ -39,7 +39,8 @@ struct DesktopUser {
     home: String,
 }
 
-pub fn request_launch(path: &Path) -> Result<()> {
+/// Starts the root launcher; its stderr carries the reason when it fails.
+pub fn request_launch(path: &Path) -> Result<Child> {
     let mut command = Command::new("pkexec");
     command
         .arg(env::current_exe()?)
@@ -51,9 +52,9 @@ pub fn request_launch(path: &Path) -> Result<()> {
         }
     }
     command
+        .stderr(Stdio::piped())
         .spawn()
-        .context("Opening Discord through the relay requires pkexec.")?;
-    Ok(())
+        .context("Opening Discord through the relay requires pkexec.")
 }
 
 /// Runs as root: relays Discord's TCP and UDP traffic in-process and blocks every other route for it.
@@ -64,6 +65,11 @@ pub fn launch(path: &Path, desktop_env: &[OsString]) -> Result<()> {
     ensure!(
         !Path::new(CGROUP).exists() || !is_discord_running()?,
         "Discord is already open through Relay Desk. Close it and try again."
+    );
+    // A second Discord hands off to the running one and exits, which would leave that one unrouted.
+    ensure!(
+        !is_running_outside_relay(&settings.discord),
+        "Quit Discord first, then open it from Relay Desk."
     );
     remove_routing();
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -217,6 +223,8 @@ fn spawn_discord(discord: &Path, user: &DesktopUser, desktop_env: &[OsString]) -
             "--",
         ])
         .arg(discord)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .env_clear()
         .env("PATH", "/usr/local/bin:/usr/bin:/bin")
         .env("HOME", &user.home)
@@ -247,6 +255,14 @@ async fn wait_for_discord(mut launcher: Child) -> Result<()> {
             return Ok(());
         }
     }
+}
+
+fn is_running_outside_relay(discord: &Path) -> bool {
+    fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|entry| fs::read_link(entry.path().join("exe")).is_ok_and(|exe| exe == discord))
 }
 
 fn is_discord_running() -> Result<bool> {

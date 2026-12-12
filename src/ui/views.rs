@@ -178,7 +178,7 @@ fn do_creating(s: &State, p: &Palette) -> El {
     if !s.busy {
         let back = action(p, "Start over", "start-over", Kind::Secondary, true, |s: &mut State| go(s, Screen::Start));
         page = page
-            .child(body(p, "If DigitalOcean already created the server, delete it from your DigitalOcean account before trying again."))
+            .child(body(p, "Relay Desk deletes a server it could not finish, so you are not billed for it."))
             .child(spacer())
             .child(footer(vec![back]));
     }
@@ -251,7 +251,7 @@ fn finish(s: &State, p: &Palette) -> El {
     let back = |s: &mut State| go(s, Screen::Discord);
     if s.look == Look::Linux {
         let open = action(p, "Open Discord", "open-discord", Kind::Primary, true, finish_setup);
-        return screen(header(p, "Open Discord through the relay", "Linux asks for your password to start Discord in its own network session. Other apps keep your normal connection.", Some(back)))
+        return screen(header(p, "Open Discord through the relay", "Quit Discord first. Linux asks for your password to start Discord through the relay. Other apps keep your normal connection.", Some(back)))
             .child(spacer())
             .child(footer(vec![open]));
     }

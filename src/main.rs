@@ -52,6 +52,8 @@ fn run(args: &[OsString]) -> Result<()> {
         "--start" => windows::control(true),
         #[cfg(windows)]
         "--stop" => windows::control(false),
+        #[cfg(windows)]
+        "--remove-task" => windows::remove_task(),
         #[cfg(target_os = "linux")]
         "--linux-launch" => linux::launch(arg_path()?, &args[2..]),
         _ => {

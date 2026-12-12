@@ -284,6 +284,14 @@ fn register_task(settings: &Settings, image: &Path, private: &Path) -> Result<()
     Ok(())
 }
 
+/// Stops the relay for good after its server was deleted, so it does not block Discord at sign-in.
+pub fn remove_task() -> Result<()> {
+    let _ = tool("schtasks.exe", &["/End", "/TN", TASK]);
+    tool("schtasks.exe", &["/Delete", "/TN", TASK, "/F"])?;
+    write_status("Setup required");
+    Ok(())
+}
+
 pub fn control(start: bool) -> Result<()> {
     tool("schtasks.exe", &[if start { "/Run" } else { "/End" }, "/TN", TASK])?;
     write_status(if start { "Starting" } else { "Stopped" });

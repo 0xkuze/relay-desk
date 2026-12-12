@@ -203,10 +203,6 @@ impl Settings {
                 .unwrap_or(false),
             "The profile requires a Base64-encoded 32-byte key."
         );
-        ensure!(
-            canonical_discord(&self.discord)? == self.discord,
-            "The saved Discord path no longer matches the executable."
-        );
         Ok(())
     }
 
