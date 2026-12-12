@@ -3,6 +3,7 @@
 ## Unreleased
 
 - First-run wizard: create a DigitalOcean relay from the app (browser sign-in, region by latency, plan), install the relay on any VPS with one pasted command, or paste an `ss://` link. Settings can remove the DigitalOcean server.
+- DigitalOcean: after sign-in, pick a droplet you already have instead of creating one. Relay Desk opens the relay port and opens the droplet page so you paste the install command in its console.
 - Built-in TCP and UDP diagnostics through the relay, from the app or `relay-desk --doctor <link>`.
 - Shadowsocks 2022 relay with key-only access; the server refuses private and metadata destinations. `client.json` and the source IP allowlist are gone.
 - Windows: bundled WinDivert engine routes only Discord's traffic; ProxiFyre is no longer needed. The app lives in the tray.

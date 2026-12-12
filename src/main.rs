@@ -36,6 +36,7 @@ fn run(args: &[OsString]) -> Result<()> {
         "--do-sign-in" => cli::do_sign_in(),
         "--do-options" => cli::do_options(),
         "--do-create" => cli::do_create(args),
+        "--do-open-port" => cli::do_open_port(args),
         "--do-remove-all" => cli::do_remove_all(),
         "--new-relay-command" => cli::new_relay_command(),
         "--link" => cli::link(args),

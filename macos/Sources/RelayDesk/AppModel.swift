@@ -4,7 +4,7 @@ import Observation
 import ServiceManagement
 
 enum WizardStep {
-    case choose, doSignIn, doPlan, doCreating, otherVPS, pasteLink, verifying, connected
+    case choose, doSignIn, doServers, doPlan, doCreating, otherVPS, pasteLink, verifying, connected
 }
 
 enum Provider: String {
@@ -32,10 +32,15 @@ final class AppModel {
     var regionSlug: String?
     var planSlug = "s-1vcpu-512mb-10gb"
     var progressSteps: [String] = []
+    var droplets: [Droplet] = []
+    var dropletID: Int?
 
     // Another VPS path.
     var relayCommand: HelperLine?
     var vpsAddress = ""
+    /// Set when the relay goes on a droplet the user already has; its page has the web console.
+    var consoleURL: URL?
+    var vpsName = "Your VPS"
 
     var pastedLink = ""
     var report: DoctorReport?
@@ -114,7 +119,9 @@ final class AppModel {
             regions = options.regions ?? []
             plans = options.plans ?? []
             regionSlug = regions.first?.slug
-            step = .doPlan
+            droplets = options.droplets ?? []
+            dropletID = droplets.first?.id
+            step = droplets.isEmpty ? .doPlan : .doServers
         }
     }
 
@@ -149,9 +156,30 @@ final class AppModel {
 
     func prepareOtherVPS() async {
         step = .otherVPS
-        guard relayCommand == nil else { return }
-        await perform {
+        consoleURL = nil
+        vpsName = "Your VPS"
+        await perform { try await makeRelayCommand() }
+    }
+
+    private func makeRelayCommand() async throws {
+        if relayCommand == nil {
             relayCommand = try await Helper.run(["--new-relay-command"])
+        }
+    }
+
+    /// Installs the relay next to what an existing droplet runs: opens its port, then the user
+    /// pastes the command in the droplet's web console.
+    func useDroplet() async {
+        guard let droplet = droplets.first(where: { $0.id == dropletID }) else { return }
+        await perform {
+            try await makeRelayCommand()
+            guard let port = relayCommand?.port else { return }
+            let opened = try await Helper.run(["--do-open-port", String(droplet.id), String(port)], token: try await validToken())
+            vpsAddress = droplet.ip
+            vpsName = droplet.name
+            consoleURL = opened.console.flatMap(URL.init(string:))
+            step = .otherVPS
+            if let consoleURL { NSWorkspace.shared.open(consoleURL) }
         }
     }
 
@@ -162,7 +190,7 @@ final class AppModel {
             pastedLink = built.link ?? ""
         }
         if errorMessage == nil {
-            await verify(link: pastedLink, provider: .otherVPS, name: "Your VPS")
+            await verify(link: pastedLink, provider: .otherVPS, name: vpsName)
         }
     }
 

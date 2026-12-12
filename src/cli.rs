@@ -44,7 +44,11 @@ pub fn do_options() -> Result<()> {
         .into_iter()
         .map(|plan| json!({"slug": plan.slug, "price_monthly": plan.price_monthly, "transfer_tb": plan.transfer_tb}))
         .collect();
-    println!("{}", json!({"regions": regions, "plans": plans}));
+    let droplets: Vec<_> = digitalocean::droplets(&token)?
+        .into_iter()
+        .map(|droplet| json!({"id": droplet.id, "name": droplet.name, "region": droplet.region, "ip": droplet.ip}))
+        .collect();
+    println!("{}", json!({"regions": regions, "plans": plans, "droplets": droplets}));
     Ok(())
 }
 
@@ -54,6 +58,14 @@ pub fn do_create(args: &[OsString]) -> Result<()> {
         println!("{}", json!({"progress": step}));
     })?;
     println!("{}", json!({"link": server.link()}));
+    Ok(())
+}
+
+pub fn do_open_port(args: &[OsString]) -> Result<()> {
+    let id = arg(args, 1, "server")?.parse().context("The server id is invalid.")?;
+    let port = arg(args, 2, "port")?.parse().context("The relay port is invalid.")?;
+    digitalocean::open_port(&token()?, id, port)?;
+    println!("{}", json!({"console": digitalocean::console_url(id)}));
     Ok(())
 }
 

@@ -19,6 +19,7 @@ use theme::Look;
 pub enum Screen {
     Start,
     DoSignIn,
+    DoServers,
     DoChoose,
     DoCreating,
     OtherVps,
@@ -43,7 +44,11 @@ pub struct State {
     vps_ip: TextEdit,
     vps_port: u16,
     vps_key: String,
+    /// The droplet whose console runs the install command, when the user picked an existing one.
+    console: Option<u64>,
     token: String,
+    droplets: Vec<digitalocean::Droplet>,
+    droplet: usize,
     regions: Vec<digitalocean::Region>,
     plans: Vec<digitalocean::Plan>,
     region: usize,
@@ -105,7 +110,10 @@ impl State {
             vps_ip: TextEdit::new(""),
             vps_port: 0,
             vps_key: String::new(),
+            console: None,
             token: String::new(),
+            droplets: Vec::new(),
+            droplet: 0,
             regions: Vec::new(),
             plans: Vec::new(),
             region: 0,
@@ -196,12 +204,43 @@ fn check_link(s: &mut State) {
 
 fn open_other_vps(s: &mut State) {
     go(s, Screen::OtherVps);
+    s.console = None;
     if !s.vps_key.is_empty() {
         return;
     }
     match (digitalocean::random_port(), config::new_password()) {
         (Ok(port), Ok(key)) => (s.vps_port, s.vps_key) = (port, key),
         (Err(error), _) | (_, Err(error)) => s.error = error.to_string(),
+    }
+}
+
+/// Installs the relay next to what an existing droplet runs: opens its port, then the user pastes
+/// the command in its console.
+fn use_droplet(s: &mut State) {
+    let Some(droplet) = s.droplets.get(s.droplet) else { return };
+    let (id, ip, token) = (droplet.id, droplet.ip.to_string(), s.token.clone());
+    open_other_vps(s);
+    if s.vps_key.is_empty() {
+        return;
+    }
+    s.console = Some(id);
+    s.vps_ip.replace_text(ip);
+    let port = s.vps_port;
+    in_background(
+        s,
+        move |_| {
+            digitalocean::open_port(&token, id, port)?;
+            digitalocean::open_console(id)
+        },
+        |_, ()| {},
+    );
+}
+
+fn open_console(s: &mut State) {
+    if let Some(id) = s.console
+        && let Err(error) = digitalocean::open_console(id)
+    {
+        s.error = error.to_string();
     }
 }
 
@@ -221,12 +260,13 @@ fn do_sign_in(s: &mut State) {
         s,
         |_| {
             let token = digitalocean::sign_in()?;
-            Ok((digitalocean::regions(&token)?, digitalocean::plans(&token)?, token))
+            let options = (digitalocean::regions(&token)?, digitalocean::plans(&token)?);
+            Ok((options, digitalocean::droplets(&token)?, token))
         },
-        |s, (regions, plans, token)| {
-            (s.regions, s.plans, s.token) = (regions, plans, token);
-            (s.region, s.plan, s.billing_ok) = (0, 0, false);
-            go(s, Screen::DoChoose);
+        |s, ((regions, plans), droplets, token)| {
+            (s.regions, s.plans, s.droplets, s.token) = (regions, plans, droplets, token);
+            (s.region, s.plan, s.droplet, s.billing_ok) = (0, 0, 0, false);
+            go(s, if s.droplets.is_empty() { Screen::DoChoose } else { Screen::DoServers });
         },
     );
 }

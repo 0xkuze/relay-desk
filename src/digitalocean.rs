@@ -30,6 +30,14 @@ pub struct Region {
     pub latency_ms: Option<u32>,
 }
 
+/// A droplet the user already has; the relay can be installed next to what it runs.
+pub struct Droplet {
+    pub id: u64,
+    pub name: String,
+    pub region: String,
+    pub ip: Ipv4Addr,
+}
+
 pub struct Plan {
     pub slug: String,
     pub price_monthly: f64,
@@ -283,9 +291,7 @@ pub fn create(token: &str, region: &str, plan: &str, progress: &mut dyn FnMut(&s
     }
 }
 
-/// Opens the relay port in a firewall and waits until the relay accepts connections.
-fn open_and_wait(token: &str, id: u64, port: u16, progress: &mut dyn FnMut(&str)) -> Result<Ipv4Addr> {
-    progress("Opening the relay port");
+fn add_firewall(token: &str, id: u64, port: u16) -> Result<()> {
     let any = json!({"addresses": ["0.0.0.0/0", "::/0"]});
     post(
         token,
@@ -303,6 +309,13 @@ fn open_and_wait(token: &str, id: u64, port: u16, progress: &mut dyn FnMut(&str)
             ],
         }),
     )?;
+    Ok(())
+}
+
+/// Opens the relay port in a firewall and waits until the relay accepts connections.
+fn open_and_wait(token: &str, id: u64, port: u16, progress: &mut dyn FnMut(&str)) -> Result<Ipv4Addr> {
+    progress("Opening the relay port");
+    add_firewall(token, id, port)?;
     progress("Starting the server");
     let deadline = Instant::now() + Duration::from_secs(600);
     let host = loop {
@@ -321,6 +334,53 @@ fn open_and_wait(token: &str, id: u64, port: u16, progress: &mut dyn FnMut(&str)
         thread::sleep(Duration::from_secs(3));
     }
     Ok(host)
+}
+
+/// The account's droplets with a public IPv4 address.
+pub fn droplets(token: &str) -> Result<Vec<Droplet>> {
+    let body = get(token, "/droplets?per_page=200")?;
+    Ok(body["droplets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|droplet| {
+            Some(Droplet {
+                id: droplet["id"].as_u64()?,
+                name: droplet["name"].as_str()?.to_owned(),
+                region: droplet["region"]["name"].as_str().unwrap_or_default().to_owned(),
+                ip: public_ipv4(droplet)?,
+            })
+        })
+        .collect())
+}
+
+/// Opens the relay port on a droplet the user already has, before they paste the install command.
+pub fn open_port(token: &str, id: u64, port: u16) -> Result<()> {
+    let droplet = get(token, &format!("/droplets/{id}"))?;
+    let firewalls = get(token, "/firewalls?per_page=200")?;
+    // Outside every cloud firewall all ports are already open, and adding one would block the droplet's other services.
+    if is_behind_firewall(&firewalls, &droplet["droplet"]) {
+        add_firewall(token, id, port)?;
+    }
+    Ok(())
+}
+
+/// Firewalls apply to a droplet by id or through one of its tags.
+fn is_behind_firewall(firewalls: &Value, droplet: &Value) -> bool {
+    let contains = |list: &Value, item: &Value| list.as_array().is_some_and(|items| items.contains(item));
+    firewalls["firewalls"].as_array().into_iter().flatten().any(|firewall| {
+        let has_tag = droplet["tags"].as_array().into_iter().flatten().any(|tag| contains(&firewall["tags"], tag));
+        contains(&firewall["droplet_ids"], &droplet["id"]) || has_tag
+    })
+}
+
+/// The droplet's page, where the Console button opens a root shell in the browser.
+pub fn console_url(id: u64) -> String {
+    format!("https://cloud.digitalocean.com/droplets/{id}")
+}
+
+pub fn open_console(id: u64) -> Result<()> {
+    open_browser(&console_url(id))
 }
 
 /// Deletes every droplet and firewall Relay Desk created on this account.
@@ -355,6 +415,16 @@ mod tests {
         assert!(script.starts_with("#!/bin/bash\n"));
         assert!(script.contains(INSTALL_SCRIPT));
         assert!(script.ends_with("bash /root/relay-desk-install.sh 24567 'a2V5'\n"));
+    }
+
+    #[test]
+    fn existing_droplets_get_a_firewall_only_when_one_already_applies() {
+        let droplet = json!({"id": 7, "tags": ["web"]});
+        let firewalls = |rules: Value| json!({"firewalls": [rules]});
+        assert!(is_behind_firewall(&firewalls(json!({"droplet_ids": [7], "tags": []})), &droplet));
+        assert!(is_behind_firewall(&firewalls(json!({"droplet_ids": [], "tags": ["web"]})), &droplet));
+        assert!(!is_behind_firewall(&firewalls(json!({"droplet_ids": [8], "tags": ["db"]})), &droplet));
+        assert!(!is_behind_firewall(&json!({"firewalls": []}), &droplet));
     }
 
     #[test]

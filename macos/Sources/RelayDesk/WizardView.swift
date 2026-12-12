@@ -28,6 +28,7 @@ struct WizardView: View {
         switch model.step {
         case .choose: ChooseStep()
         case .doSignIn: SignInStep()
+        case .doServers: ServersStep()
         case .doPlan: PlanStep()
         case .doCreating: CreatingStep()
         case .otherVPS: OtherVPSStep()
@@ -147,6 +148,38 @@ private struct SignInStep: View {
     }
 }
 
+private struct ServersStep: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        VStack(alignment: .leading) {
+            StepHeader(symbol: "server.rack", title: "Choose a server",
+                       subtitle: "Use a droplet you already have, or create a new one for the relay.")
+            List(model.droplets, id: \.id, selection: $model.dropletID) { droplet in
+                HStack {
+                    Text(droplet.name)
+                    Spacer()
+                    Text("\(droplet.region) · \(droplet.ip)").foregroundStyle(.secondary).monospacedDigit()
+                }
+                .tag(droplet.id)
+            }
+            .frame(height: 150)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            Label("Relay Desk opens the relay port, then you paste one command in the droplet's console. What already runs there keeps working.",
+                  systemImage: "info.circle")
+                .font(.callout).foregroundStyle(.secondary).padding(.top, 8)
+            Spacer()
+            StepFooter {
+                Button("New Server") { model.step = .doPlan }
+                Button("Use This Server") { model.start { await model.useDroplet() } }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(model.dropletID == nil || model.isBusy)
+            }
+        }
+    }
+}
+
 private struct PlanStep: View {
     @Environment(AppModel.self) private var model
 
@@ -223,7 +256,9 @@ private struct OtherVPSStep: View {
         @Bindable var model = model
         VStack(alignment: .leading, spacing: 10) {
             StepHeader(symbol: "terminal", title: "Install the relay on your VPS",
-                       subtitle: "Open the web console of your VPS provider, paste this command and press Return. It needs Ubuntu or Debian.")
+                       subtitle: model.consoleURL == nil
+                           ? "Open the web console of your VPS provider, paste this command and press Return. It needs Ubuntu or Debian."
+                           : "On the droplet page in your browser, click Console, paste this command and press Return.")
             if let command = model.relayCommand?.command {
                 HStack(alignment: .top) {
                     Text(command)
@@ -236,6 +271,13 @@ private struct OtherVPSStep: View {
                     } label: {
                         Label("Copy", systemImage: "doc.on.doc")
                     }
+                    if let consoleURL = model.consoleURL {
+                        Button {
+                            NSWorkspace.shared.open(consoleURL)
+                        } label: {
+                            Label("Droplet Page", systemImage: "safari")
+                        }
+                    }
                 }
                 .padding(12)
                 .background(.background.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
@@ -243,7 +285,8 @@ private struct OtherVPSStep: View {
             } else if model.isBusy {
                 ProgressView().controlSize(.small)
             }
-            Text("When it finishes, type the IPv4 address of your VPS:").padding(.top, 10)
+            Text(model.consoleURL == nil ? "When it finishes, type the IPv4 address of your VPS:" : "When it finishes, click Verify. Droplet address:")
+                .padding(.top, 10)
             TextField("203.0.113.10", text: $model.vpsAddress)
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 220)

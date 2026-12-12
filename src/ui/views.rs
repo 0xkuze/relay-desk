@@ -10,6 +10,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let screen = match s.screen {
         Screen::Start => start(s, &p),
         Screen::DoSignIn => do_sign_in_view(s, &p),
+        Screen::DoServers => do_servers(s, &p),
         Screen::DoChoose => do_choose(s, &p),
         Screen::DoCreating => do_creating(s, &p),
         Screen::OtherVps => other_vps(s, &p),
@@ -154,6 +155,26 @@ fn billing_consent(s: &State, p: &Palette) -> El {
         .child(body(p, &format!("I understand this server is billed to my DigitalOcean account{monthly}. I can delete it there at any time.")).grow(1.0).shrink())
 }
 
+fn droplet_list(s: &State, p: &Palette) -> El {
+    let rows = s.droplets.iter().enumerate().map(|(index, droplet)| {
+        let detail = format!("{} · {}", droplet.region, droplet.ip);
+        radio(p, format!("droplet-{}", droplet.id), &droplet.name, detail, index == s.droplet)
+            .on_press(move |s: &mut State| s.droplet = index)
+    });
+    card(p).key("droplets").h(168.0).scroll(ScrollSpec { stick_bottom: false }).children(rows.collect::<Vec<_>>())
+}
+
+fn do_servers(s: &State, p: &Palette) -> El {
+    let back = |s: &mut State| go(s, Screen::Start);
+    let create = action(p, "New server", "new-server", Kind::Secondary, true, |s: &mut State| go(s, Screen::DoChoose));
+    let use_it = action(p, "Use this server", "use-server", Kind::Primary, true, use_droplet);
+    screen(header(p, "Choose a server", "Use a droplet you already have, or create a new one for the relay.", Some(back)))
+        .child(droplet_list(s, p))
+        .child(body(p, "Relay Desk opens the relay port, then you paste one command in the droplet's console. What already runs there keeps working."))
+        .child(spacer())
+        .child(footer(vec![create, use_it]))
+}
+
 fn do_choose(s: &State, p: &Palette) -> El {
     let back = |s: &mut State| go(s, Screen::Start);
     let create = action(p, "Create server", "create", Kind::Primary, s.billing_ok, do_create);
@@ -191,9 +212,16 @@ fn other_vps(s: &State, p: &Palette) -> El {
     let copy = button(p, "Copy command", "copy-command", Kind::Secondary, true)
         .on_press_tx(|s: &mut State, tx: &mut Tx| tx.copy(crate::config::install_command(s.vps_port, &s.vps_key)));
     let verify = action(p, "Check relay", "verify", Kind::Primary, !s.busy, verify_vps);
-    screen(header(p, "Set up your VPS", "1. Open your provider's web console and run this command. It installs the relay with a key made on this computer.", Some(back)))
+    let (step_one, buttons) = match s.console {
+        Some(_) => (
+            "1. On the droplet page in your browser, click Console and run this command. It installs the relay with a key made on this computer.",
+            vec![action(p, "Open droplet page", "open-console", Kind::Secondary, true, open_console), copy],
+        ),
+        None => ("1. Open your provider's web console and run this command. It installs the relay with a key made on this computer.", vec![copy]),
+    };
+    screen(header(p, "Set up your VPS", step_one, Some(back)))
         .child(card(p).padding(12.0).child(text(command).font(p.caption.mono()).color(p.text).wrap().selectable(true)))
-        .child(footer(vec![copy]))
+        .child(footer(buttons))
         .child(body(p, "2. When it finishes, enter the server's public IPv4 address."))
         .child(field(p, &s.vps_ip, "VPS IPv4 address", "203.0.113.7", "vps-ip").on_edit(|s: &mut State| &mut s.vps_ip).on_submit(|s: &mut State, _| verify_vps(s)))
         .child(spacer())

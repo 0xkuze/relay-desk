@@ -85,12 +85,21 @@ enum DebugLaunch {
             openWindow(id: "settings")
             return
         case "do-sign-in": model.step = .doSignIn
-        case "do-plan": model.start { await model.signIn() }
+        case "do-servers": model.start { await model.signIn() }
+        case "do-plan": model.start {
+            await model.signIn()
+            model.step = .doPlan
+        }
         case "do-creating": model.start {
             await model.signIn()
             await model.createServer()
         }
         case "other-vps": model.start { await model.prepareOtherVPS() }
+        case "droplet-vps": model.start {
+            await model.prepareOtherVPS()
+            model.consoleURL = URL(string: "https://cloud.digitalocean.com/droplets/41")
+            model.vpsAddress = "203.0.113.21"
+        }
         case "link":
             model.pastedLink = fixtureLink
             model.step = .pasteLink

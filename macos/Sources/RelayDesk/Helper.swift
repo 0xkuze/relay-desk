@@ -11,6 +11,8 @@ struct HelperLine: Decodable {
     var udp_ms: Int?
     var regions: [Region]?
     var plans: [Plan]?
+    var droplets: [Droplet]?
+    var console: String?
     var port: Int?
     var key: String?
     var command: String?
@@ -20,6 +22,13 @@ struct Region: Decodable, Hashable {
     var slug: String
     var name: String
     var latency_ms: Int?
+}
+
+struct Droplet: Decodable, Hashable {
+    var id: Int
+    var name: String
+    var region: String
+    var ip: String
 }
 
 struct Plan: Decodable, Hashable {
@@ -91,7 +100,11 @@ enum Fixtures {
                 .sorted { ($0.latency_ms ?? .max) < ($1.latency_ms ?? .max) }
             let plans = [Plan(slug: "s-1vcpu-512mb-10gb", price_monthly: 4, transfer_tb: 0.5),
                          Plan(slug: "s-1vcpu-1gb", price_monthly: 6, transfer_tb: 1)]
-            return HelperLine(regions: regions, plans: plans)
+            let droplets = [Droplet(id: 41, name: "web-app", region: "New York 1", ip: "203.0.113.21"),
+                            Droplet(id: 42, name: "bot-runner", region: "San Francisco 3", ip: "203.0.113.22")]
+            return HelperLine(regions: regions, plans: plans, droplets: droplets)
+        case "--do-open-port":
+            return HelperLine(console: "https://cloud.digitalocean.com/droplets/\(arguments[1])")
         case "--do-create":
             for step in ["Creating the server", "Opening the relay port", "Starting the server", "Installing the relay"] {
                 onProgress(step)

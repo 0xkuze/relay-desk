@@ -80,6 +80,11 @@ CapabilityBoundingSet=
 WantedBy=multi-user.target
 UNIT
 
+# A host firewall blocks the relay even when the cloud firewall allows it; existing droplets often run ufw.
+if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
+  ufw allow "$port" >/dev/null
+fi
+
 systemctl daemon-reload
 systemctl enable relay-desk.service
 systemctl restart relay-desk.service

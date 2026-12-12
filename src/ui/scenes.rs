@@ -5,11 +5,17 @@ use super::theme::Look;
 use super::*;
 use std::net::Ipv4Addr;
 
-pub const ALL: &[(&str, fn(&mut State))] = &[
+type Scene = (&'static str, fn(&mut State));
+
+pub const ALL: &[Scene] = &[
     ("start", |s| go(s, Screen::Start)),
     ("do-sign-in", |s| {
         go(s, Screen::DoSignIn);
         s.busy = true;
+    }),
+    ("do-servers", |s| {
+        fixture_options(s);
+        go(s, Screen::DoServers);
     }),
     ("do-choose", |s| {
         fixture_options(s);
@@ -93,6 +99,11 @@ fn fixture_options(s: &mut State) {
     s.plans = vec![
         digitalocean::Plan { slug: digitalocean::PLANS[0].into(), price_monthly: 4.0, transfer_tb: 0.5 },
         digitalocean::Plan { slug: digitalocean::PLANS[1].into(), price_monthly: 6.0, transfer_tb: 1.0 },
+    ];
+    let droplet = |id, name: &str, region: &str, ip| digitalocean::Droplet { id, name: name.into(), region: region.into(), ip };
+    s.droplets = vec![
+        droplet(41, "web-app", "New York 1", Ipv4Addr::new(203, 0, 113, 21)),
+        droplet(42, "bot-runner", "San Francisco 3", Ipv4Addr::new(203, 0, 113, 22)),
     ];
     s.token = "fixture".into();
 }
