@@ -11,9 +11,6 @@ use serde::{Deserialize, Serialize};
 
 const METHOD: &str = "2022-blake3-aes-256-gcm";
 
-// shortcut: fixed loopback SOCKS port for the Windows worker, until the WinDivert engine replaces it.
-const LOCAL_SOCKS_PORT: u16 = 19052;
-
 /// Server address and key, as carried by a SIP002 `ss://` link.
 #[derive(Debug, PartialEq)]
 pub struct Server {
@@ -82,7 +79,6 @@ pub struct Settings {
     pub server: Ipv4Addr,
     pub server_port: u16,
     pub password: String,
-    pub local_port: u16,
     pub discord: PathBuf,
     pub start_on_login: bool,
 }
@@ -160,7 +156,6 @@ impl Settings {
             server: server.host,
             server_port: server.port,
             password: server.password,
-            local_port: LOCAL_SOCKS_PORT,
             discord: canonical_discord(&prefs.discord)?,
             start_on_login: prefs.start_on_login,
         };
@@ -181,7 +176,7 @@ impl Settings {
             "Enter the public IPv4 address of the VPS."
         );
         ensure!(
-            self.server_port >= 1024 && self.local_port >= 1024,
+            self.server_port >= 1024,
             "Use ports between 1024 and 65535."
         );
         ensure!(
@@ -196,15 +191,6 @@ impl Settings {
             "The saved Discord path no longer matches the executable."
         );
         Ok(())
-    }
-
-    #[cfg(windows)]
-    pub fn socks_json(&self) -> String {
-        serde_json::json!({
-            "server": self.server, "server_port": self.server_port, "password": self.password,
-            "method": METHOD, "mode": "tcp_and_udp", "no_delay": true,
-            "locals": [{"protocol":"socks","local_address":"127.0.0.1","local_port":self.local_port,"mode":"tcp_and_udp"}]
-        }).to_string()
     }
 
     #[cfg(target_os = "linux")]

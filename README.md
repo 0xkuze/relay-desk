@@ -10,7 +10,7 @@ Choose the archive for your operating system and processor. `SHA256SUMS.txt` con
 
 | Operating system | 64-bit Intel or AMD | 64-bit ARM | Routing support |
 | --- | --- | --- | --- |
-| Windows 11 | `x86_64-pc-windows-msvc.zip` | `aarch64-pc-windows-msvc.zip` | Requires the ProxiFyre driver. Routing has been tested on x64. ARM64 driver compatibility still needs verification. |
+| Windows 11 | `x86_64-pc-windows-msvc.zip` | `aarch64-pc-windows-msvc.zip` | Includes the signed WinDivert 2.2.2 driver. Routing works on x64 only; WinDivert has no ARM64 driver, so the ARM64 build provides the interface only. |
 | Linux | `x86_64-unknown-linux-gnu.tar.gz` | `aarch64-unknown-linux-gnu.tar.gz` | Uses a network namespace. Binaries are built on Ubuntu 24.04 and require compatible libraries. |
 | macOS | `x86_64-apple-darwin.tar.gz` | `aarch64-apple-darwin.tar.gz` | The macOS binary provides the native interface. Routing Discord requires the Linux build in a VM. |
 
@@ -22,7 +22,9 @@ Choose the archive for your operating system and processor. `SHA256SUMS.txt` con
 
 ### Windows
 
-Install [ProxiFyre 2.7 and its driver](https://github.com/wiresock/proxifyre/blob/v2.7.0/docs/installer.md). Enable **Start with Windows** to start the relay when you sign in. Click **Save settings** and approve the Windows prompt. Once the status reads **Connected · Discord only**, open the client. You can close Relay Desk and leave the relay running in the background. Click **Stop** to pause it.
+Keep `WinDivert.dll` and `WinDivert64.sys` in the same folder as `relay-desk.exe`; setup installs them with it. Enable **Start with Windows** to start the relay when you sign in. Click **Save settings** and approve the Windows prompt. Once the status reads **Connected · Discord only**, open the client. You can close Relay Desk and leave the relay running in the background. Click **Stop** to pause it. While the relay runs, Discord's traffic never falls back to your regular connection: if the VPS is unreachable, Discord cannot connect until it is back or you click **Stop**.
+
+If you used Relay Desk 0.1 with ProxiFyre, saving settings restores the ProxiFyre profile Relay Desk replaced. You can then uninstall ProxiFyre.
 
 When upgrading from 0.1.0, click **Save settings** in the new build to update the background worker.
 

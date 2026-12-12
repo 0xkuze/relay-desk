@@ -9,6 +9,10 @@ mod linux;
 mod ui;
 #[cfg(windows)]
 mod windows;
+// The Windows routing rules are plain byte handling, so their tests run on every platform.
+#[cfg(all(test, not(windows)))]
+#[path = "windows/routing.rs"]
+mod windows_routing;
 
 use anyhow::{Context, Result};
 use std::{
@@ -34,7 +38,10 @@ fn run(args: &[OsString]) -> Result<()> {
         #[cfg(windows)]
         "--worker" => windows::worker(),
         #[cfg(windows)]
-        "--socks-only" => windows::serve_socks(&windows::profile(arg_path()?)?.socks_json()),
+        "--engine" => windows::foreground(
+            args.get(1).and_then(|link| link.to_str()).context("The relay link is required.")?,
+            Path::new(args.get(2).context("The Discord executable is required.")?),
+        ),
         #[cfg(windows)]
         "--setup" => windows::setup(arg_path()?),
         #[cfg(windows)]

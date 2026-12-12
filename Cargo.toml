@@ -21,9 +21,10 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "1933367577970c47d3eb3
 preview = ["rune/tooling"]
 
 [target.'cfg(windows)'.dependencies]
+tokio = { version = "1", features = ["sync"] }
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock",
-  "Win32_System_Services", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
+  "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
 ] }
 
 [profile.release]
