@@ -119,21 +119,39 @@ fn pf_rules(server: &str) -> String {
 
 /// Loads the rules and turns pf on; returns the token that releases this app's hold on pf.
 fn install_routing(rules: &str) -> Result<String> {
-    // Without the stock main ruleset the anchor would never run and Discord would connect directly.
-    ensure!(
-        output("pfctl", &["-sr"])?.contains(r#"anchor "com.apple/*""#),
-        "Relay Desk needs the default macOS firewall rules. Restore /etc/pf.conf and restart."
-    );
-    let mut pfctl = Command::new("pfctl")
-        .args(["-a", ANCHOR, "-f", "-"])
-        .stdin(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+    if let Some(main_rules) = main_rules_with_apple_anchor(&output("pfctl", &["-sr"])?) {
+        // -R replaces only the filter rules, the part `pfctl -sr` printed.
+        load_rules(&["-R", "-f", "-"], &main_rules)?;
+    }
+    load_rules(&["-a", ANCHOR, "-f", "-"], rules)?;
+    let enabled = Command::new("pfctl").arg("-E").output()?;
+    pf_token(&String::from_utf8_lossy(&enabled.stderr)).context("Could not turn the firewall on.")
+}
+
+/// The main ruleset reaches Relay Desk's anchor through the stock `anchor "com.apple/*"` line.
+/// Other software can reload the main ruleset without it; this returns the ruleset with the line
+/// back, or `None` when it is already there. The line goes first among the filter rules, as in
+/// the stock ruleset, because another app's `quick` rules would otherwise take Discord's traffic.
+// shortcut: restored once per session, re-check while routed if software keeps removing the line.
+fn main_rules_with_apple_anchor(main_rules: &str) -> Option<String> {
+    const APPLE_ANCHOR: &str = r#"anchor "com.apple/*""#;
+    let mut rules: Vec<&str> = main_rules.lines().collect();
+    if rules.iter().any(|rule| rule.starts_with(APPLE_ANCHOR)) {
+        return None;
+    }
+    let is_scrub = |rule: &&str| rule.starts_with("scrub") || rule.starts_with("no scrub");
+    let first_filter_rule = rules.iter().position(|rule| !is_scrub(rule)).unwrap_or(rules.len());
+    let apple_anchor = format!("{APPLE_ANCHOR} all");
+    rules.insert(first_filter_rule, &apple_anchor);
+    Some(rules.join("\n") + "\n")
+}
+
+fn load_rules(pfctl_args: &[&str], rules: &str) -> Result<()> {
+    let mut pfctl = Command::new("pfctl").args(pfctl_args).stdin(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     pfctl.stdin.take().context("Could not configure the firewall.")?.write_all(rules.as_bytes())?;
     let loaded = pfctl.wait_with_output()?;
     ensure!(loaded.status.success(), "Could not configure the firewall: {}", String::from_utf8_lossy(&loaded.stderr).trim());
-    let enabled = Command::new("pfctl").arg("-E").output()?;
-    pf_token(&String::from_utf8_lossy(&enabled.stderr)).context("Could not turn the firewall on.")
+    Ok(())
 }
 
 /// `pfctl -E` reports the reference it took on pf as `Token : <number>`.
@@ -314,6 +332,24 @@ mod tests {
         assert!(json.contains(r#""tun_interface_name":"utun244""#));
         assert!(json.contains(r#""tun_interface_address":"198.18.52.1/30""#));
         assert!(json.contains(r#""tun_interface_destination":"198.18.52.2/32""#));
+    }
+
+    #[test]
+    fn the_apple_anchor_is_restored_only_when_the_main_ruleset_lost_it() {
+        let stock = "scrub-anchor \"com.apple/*\" all fragment reassemble\nanchor \"com.apple/*\" all";
+        assert_eq!(main_rules_with_apple_anchor(stock), None);
+
+        // What a Mac with ExpressVPN reported: only the scrub line could pass for the anchor.
+        let replaced = "scrub-anchor \"com.apple/*\" all fragment reassemble\nanchor \"com.express.vpn/*\" all";
+        assert_eq!(
+            main_rules_with_apple_anchor(replaced).as_deref(),
+            Some("scrub-anchor \"com.apple/*\" all fragment reassemble\nanchor \"com.apple/*\" all\nanchor \"com.express.vpn/*\" all\n")
+        );
+        assert_eq!(main_rules_with_apple_anchor("").as_deref(), Some("anchor \"com.apple/*\" all\n"));
+        assert_eq!(
+            main_rules_with_apple_anchor("no scrub in all").as_deref(),
+            Some("no scrub in all\nanchor \"com.apple/*\" all\n")
+        );
     }
 
     #[test]
