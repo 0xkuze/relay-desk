@@ -29,11 +29,12 @@ enum Routing {
         try? FileManager.default.removeItem(at: stopFile)
 
         // The values travel as arguments, so nothing in them is read as AppleScript or shell.
+        // Variable names must not be AppleScript commands: `launch` made the script fail.
         let script = [
             "on run argv",
-            "set launch to (quoted form of item 1 of argv) & \" --macos-launch \" & (quoted form of item 2 of argv)",
+            "set helperCommand to (quoted form of item 1 of argv) & \" --macos-launch \" & (quoted form of item 2 of argv)",
             "set desktopUser to (quoted form of item 3 of argv) & \" \" & (quoted form of item 4 of argv)",
-            "do shell script launch & \" \" & desktopUser with prompt \"Relay Desk routes Discord through your relay.\" with administrator privileges",
+            "do shell script helperCommand & \" \" & desktopUser with prompt \"Relay Desk routes Discord through your relay.\" with administrator privileges",
             "end run",
         ]
         let process = Process()
