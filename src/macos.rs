@@ -215,7 +215,11 @@ fn spawn_discord(discord: &Path, user: &DesktopUser) -> Result<Child> {
     let uid = output("id", &["-u", user.name])?;
     ensure!(uid != "0", "Run Discord as the desktop user.");
     // A fresh copy of this program switches ids and becomes Discord; see `exec_as_user`.
-    Command::new(std::env::current_exe()?)
+    // The administrator prompt can start this helper outside the user's login session, where
+    // Discord gets no microphone, keychain or clipboard; `launchctl asuser` puts it back inside.
+    Command::new("launchctl")
+        .args(["asuser", &uid])
+        .arg(std::env::current_exe()?)
         .arg("--macos-exec")
         .arg(discord)
         .args([user.name, &uid])
