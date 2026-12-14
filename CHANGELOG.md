@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - First-run wizard: create a DigitalOcean relay from the app (browser sign-in, region by latency, plan), install the relay on any VPS with one pasted command, or paste an `ss://` link. Settings can remove the DigitalOcean server.
 - DigitalOcean: after sign-in, pick a droplet you already have instead of creating one. Relay Desk opens the relay port and opens the droplet page so you paste the install command in its console.
