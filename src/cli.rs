@@ -21,7 +21,12 @@ fn token() -> Result<String> {
 }
 
 pub fn doctor(args: &[OsString]) -> Result<()> {
-    let report = doctor::check(&Server::parse(&arg(args, 1, "link")?)?)?;
+    // The macOS app passes the link through the environment, so the relay key stays out of the process list.
+    let link = match std::env::var("RELAY_DESK_LINK") {
+        Ok(link) => link,
+        Err(_) => arg(args, 1, "link")?,
+    };
+    let report = doctor::check(&Server::parse(&link)?)?;
     println!(
         "{}",
         json!({"egress_ip": report.egress_ip, "tcp_ms": report.tcp_ms, "udp_ms": report.udp_ms})
@@ -84,9 +89,11 @@ pub fn new_relay_command() -> Result<()> {
 }
 
 /// Builds the ss:// link of a relay installed with the command from `--new-relay-command`.
+/// The key comes through the environment, so it stays out of the process list.
 pub fn link(args: &[OsString]) -> Result<()> {
     let port = arg(args, 2, "port")?.parse().context("The relay port is invalid.")?;
-    let link = crate::config::vps_link(&arg(args, 1, "IPv4 address")?, port, &arg(args, 3, "key")?)?;
+    let key = std::env::var("RELAY_DESK_KEY").ok().context("The key is required.")?;
+    let link = crate::config::vps_link(&arg(args, 1, "IPv4 address")?, port, &key)?;
     println!("{}", json!({"link": link}));
     Ok(())
 }

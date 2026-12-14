@@ -190,7 +190,7 @@ final class AppModel {
     func verifyOtherVPS() async {
         guard let relayCommand, let port = relayCommand.port, let key = relayCommand.key else { return }
         await perform {
-            let built = try await Helper.run(["--link", vpsAddress, String(port), key])
+            let built = try await Helper.run(["--link", vpsAddress, String(port)], secrets: ["RELAY_DESK_KEY": key])
             pastedLink = built.link ?? ""
         }
         if errorMessage == nil {
@@ -214,7 +214,7 @@ final class AppModel {
     }
 
     func runDoctor(link: String) async throws -> DoctorReport {
-        let result = try await Helper.run(["--doctor", link])
+        let result = try await Helper.run(["--doctor"], secrets: ["RELAY_DESK_LINK": link])
         return DoctorReport(egressIP: result.egress_ip ?? "", tcpMs: result.tcp_ms ?? 0, udpMs: result.udp_ms ?? 0)
     }
 

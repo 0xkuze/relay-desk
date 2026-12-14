@@ -43,7 +43,7 @@ struct HelperError: LocalizedError {
 
 /// Runs the Rust helper; networking, DigitalOcean and the relay doctor all live there.
 enum Helper {
-    static func run(_ arguments: [String], token: String? = nil, onProgress: (String) -> Void = { _ in }) async throws -> HelperLine {
+    static func run(_ arguments: [String], token: String? = nil, secrets: [String: String] = [:], onProgress: (String) -> Void = { _ in }) async throws -> HelperLine {
         if Fixtures.isEnabled, let canned = try await Fixtures.response(arguments, onProgress: onProgress) {
             return canned
         }
@@ -51,8 +51,9 @@ enum Helper {
         process.executableURL = Bundle.main.url(forAuxiliaryExecutable: "relay-desk")
         process.arguments = arguments
         var environment = ProcessInfo.processInfo.environment
-        // The DigitalOcean token only travels through the environment, never the command line or disk.
+        // The DigitalOcean token and the relay key only travel through the environment, never the command line or disk.
         environment["DIGITALOCEAN_TOKEN"] = token
+        environment.merge(secrets) { _, secret in secret }
         process.environment = environment
         let output = Pipe()
         let errors = Pipe()
