@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Builds the Rust helper and the SwiftUI app, then assembles an ad-hoc signed RelayDesk.app in macos/build/.
+# The release build passes the helper it already built for its target as the first argument.
 set -euo pipefail
 
 macos=$(cd "$(dirname "$0")" && pwd)
@@ -7,13 +8,17 @@ repo=$(dirname "$macos")
 app=$macos/build/RelayDesk.app
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$repo/Cargo.toml" | head -1)
 
-cargo +1.99.1 build --release --manifest-path "$repo/Cargo.toml"
+helper=${1:-}
+if [[ -z $helper ]]; then
+  cargo +1.99.1 build --release --manifest-path "$repo/Cargo.toml"
+  helper=$repo/target/release/relay-desk
+fi
 swift build -c release --package-path "$macos"
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 cp "$(swift build -c release --package-path "$macos" --show-bin-path)/RelayDesk" "$app/Contents/MacOS/RelayDesk"
-cp "$repo/target/release/relay-desk" "$app/Contents/MacOS/relay-desk"
+cp "$helper" "$app/Contents/MacOS/relay-desk"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

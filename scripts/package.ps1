@@ -23,6 +23,7 @@ if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$version") {
 }
 
 $isWindowsTarget = $Target.EndsWith('-windows-msvc')
+$isMacTarget = $Target.EndsWith('-apple-darwin')
 $executable = if ($isWindowsTarget) { 'relay-desk.exe' } else { 'relay-desk' }
 $extension = if ($isWindowsTarget) { 'zip' } else { 'tar.gz' }
 $binary = Join-Path $TargetDirectory $Target 'release' $executable
@@ -34,7 +35,13 @@ $windivertSha256 = '63cb41763bb4b20f600b6de04e991a9c2be73279e317d4d82f237b150c5f
 $staging = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString()))
 
 try {
-    Copy-Item -LiteralPath $binary -Destination $staging.FullName
+    if ($isMacTarget) {
+        # On macOS only the menu bar app can route, so the download is the app with the binary inside.
+        bash (Join-Path $root 'macos/build-app.sh') (Resolve-Path -LiteralPath $binary).Path | Out-Host
+        cp -R (Join-Path $root 'macos/build/RelayDesk.app') $staging.FullName
+    } else {
+        Copy-Item -LiteralPath $binary -Destination $staging.FullName
+    }
     foreach ($file in @('README.md', 'CHANGELOG.md', 'RUNE-LICENSE.txt', 'RUNE-THIRD-PARTY-NOTICES.md', 'SHADOWSOCKS-LICENSE.txt')) {
         Copy-Item -LiteralPath (Join-Path $root $file) -Destination $staging.FullName
     }
@@ -57,7 +64,9 @@ try {
     if ($isWindowsTarget) {
         Compress-Archive -Path (Join-Path $staging.FullName '*') -DestinationPath $archive -Force
     } else {
-        chmod 0755 (Join-Path $staging.FullName $executable)
+        if (!$isMacTarget) {
+            chmod 0755 (Join-Path $staging.FullName $executable)
+        }
         tar -czf $archive -C $staging.FullName .
     }
     Write-Output $archive

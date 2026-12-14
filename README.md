@@ -38,6 +38,8 @@ Your system needs Linux 5.14 or later with cgroup v2 (the default on current dis
 
 ### macOS
 
+The download contains `RelayDesk.app`; move it to Applications. It is not signed with an Apple Developer ID, so the first time macOS refuses to open it: allow it under System Settings → Privacy & Security → **Open Anyway**.
+
 The menu bar app sets up the relay (DigitalOcean, another VPS or a link), stores the link in your Keychain and runs diagnostics.
 
 Routing is a beta. The switch in the menu bar reopens Discord through the relay: macOS asks for an administrator password, Discord's traffic goes through the relay while it stays open, and quitting Discord restores everything. It uses only what macOS ships (the pf firewall and a utun device), with these limits:
